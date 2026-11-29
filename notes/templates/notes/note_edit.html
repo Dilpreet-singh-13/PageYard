@@ -1,475 +1,130 @@
 {# Known issue: DaisyUI provides some util like .table which affects the classes made by EasyMDE #}
 {# Custom CSS override is required to fix this! This is done under project_root > static/css/editor.css #}
 
-{% extends 'notes/dashboard_base.html' %}
+{% extends 'notes/note_page_base.html' %}
 
 {% load static %}
 
 {% block title %}Edit: {{ note.title|default:"Untitled Note" }} | PageYard{% endblock title %}
 
 {% block head %}
+{{ block.super }}
 <!-- FontAwesome 4.7.0 for native EasyMDE toolbar icons -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
 <!-- EasyMDE addition -->
-<link rel="stylesheet" href="https://unpkg.com/easymde/dist/easymde.min.css">
+<link rel="stylesheet" href="https://unpkg.com/easymde@2.21.0/dist/easymde.min.css">
 <link rel="stylesheet" href="{% static 'css/editor.css' %}" />
 {% endblock head %}
 
-{% block main %}
-
+{% block before_note_container %}
 {# main note form, its input fields are linked below #}
 <form method="post" id="note_form">
   {% csrf_token %}
 </form>
+{% endblock before_note_container %}
 
-<div class="max-w-5xl mx-auto w-full flex flex-col gap-4">
+{% block breadcrumb_current %}
+<li class="truncate max-w-[200px]">
+  <a href="{% url 'notes:note_detail_page' note.id %}" class="text-base-content/80 font-medium hover:text-primary transition-colors">
+    {{ note.title|default:"Untitled" }}
+  </a>
+</li>
+{% endblock breadcrumb_current %}
 
-  {# ── Breadcrumbs / Back link ────────────────────────────────── #}
-  <div class="flex items-center justify-between px-1">
-    <nav class="breadcrumbs text-xs text-base-content/50 py-0" aria-label="Breadcrumb">
-      <ul>
-        <li><a href="{% url 'notes:dashboard' %}" class="hover:text-primary transition-colors">Home</a></li>
-        <li><a href="{% url 'notes:all_notes_view' %}" class="hover:text-primary transition-colors">All Pages</a></li>
-        <li><a href="{% url 'notes:note_detail_page' note.id %}" class="hover:text-primary transition-colors truncate max-w-[150px]">{{ note.title|default:"Untitled" }}</a></li>
-        <li class="text-base-content/80 font-medium">Edit</li>
-      </ul>
-    </nav>
+{% block note_top_actions %}
+<a href="{% url 'notes:note_detail_page' note.id %}"
+   class="btn btn-ghost btn-xs text-xs text-base-content/60 hover:text-base-content gap-1">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-3.5">
+    <path fill-rule="evenodd" d="M17 10a.75.75 0 0 1-.75.75H5.612l4.158 3.96a.75.75 0 1 1-1.04 1.08l-5.5-5.25a.75.75 0 0 1 0-1.08l5.5-5.25a.75.75 0 1 1 1.04 1.08L5.612 9.25H16.25A.75.75 0 0 1 17 10Z" clip-rule="evenodd" />
+  </svg>
+  <span>Back to Page</span>
+</a>
+{% endblock note_top_actions %}
 
-    <a href="{% url 'notes:note_detail_page' note.id %}"
-       class="btn btn-ghost btn-xs text-xs text-base-content/60 hover:text-base-content gap-1">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-3.5">
-        <path fill-rule="evenodd" d="M17 10a.75.75 0 0 1-.75.75H5.612l4.158 3.96a.75.75 0 1 1-1.04 1.08l-5.5-5.25a.75.75 0 0 1 0-1.08l5.5-5.25a.75.75 0 1 1 1.04 1.08L5.612 9.25H16.25A.75.75 0 0 1 17 10Z" clip-rule="evenodd" />
-      </svg>
-      <span>Back to Page</span>
-    </a>
+{% block note_article_class %}min-h-[620px]{% endblock note_article_class %}
+
+{% block note_header %}
+<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+  <div class="flex-1 min-w-0">
+    <label for="note_title" class="sr-only">Title</label>
+    <input id="note_title"
+           type="text"
+           name="title"
+           form="note_form"
+           value="{{ note.title }}"
+           placeholder="Untitled Note"
+           class="font-display w-full bg-transparent border-0 p-0 text-base sm:text-3xl md:text-4xl font-bold tracking-tight text-base-content placeholder:text-base-content/25 focus:outline-hidden" />
   </div>
 
-  {# ── Main Editor Canvas ────────────────────────────────────── #}
-  <article class="bg-base-100 rounded-2xl border border-base-200/90 shadow-2xs overflow-hidden flex flex-col min-h-[620px]">
-
-    {# Title & Header bar #}
-    <header class="p-6 sm:p-8 pb-5 border-b border-base-200/80 bg-base-100 flex flex-col gap-4">
-      <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-        <div class="flex-1 min-w-0">
-          <label for="note_title" class="sr-only">Title</label>
-          <input id="note_title"
-                 type="text"
-                 name="title"
-                 form="note_form"
-                 value="{{ note.title }}"
-                 placeholder="Untitled Note"
-                 class="font-display w-full bg-transparent border-0 p-0 text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-base-content placeholder:text-base-content/25 focus:outline-hidden" />
-        </div>
-
-        {# Action Buttons #}
-        <div class="flex items-center gap-2.5 shrink-0 self-start">
-          <div class="flex items-center">
-            {% include 'notes/partials/partial_star_button.html' with note=note %}
-          </div>
-
-          <a href="{% url 'notes:note_detail_page' note.id %}"
-             class="btn btn-ghost btn-sm rounded-lg text-xs font-medium text-base-content/60 hover:text-base-content">
-            Cancel
-          </a>
-
-          <button form="note_form"
-                  type="submit"
-                  formaction="{% url 'notes:note_edit_page' note.id %}"
-                  class="btn btn-primary btn-sm px-6 rounded-lg text-primary-content text-xs font-semibold shadow-xs border-0 gap-1.5">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-3.5">
-              <path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z" clip-rule="evenodd" />
-            </svg>
-            <span>Save Changes</span>
-          </button>
-        </div>
-      </div>
-
-      {# Tags Row #}
-      <div class="flex items-center gap-2 pt-1">
-        {% include 'notes/partials/partial_note_tags.html' with note=note is_owner=True %}
-      </div>
-    </header>
-
-    {% if form.errors %}
-    <div class="p-6 pb-0">
-      <div class="alert alert-error alert-soft text-xs rounded-xl">
-        <svg xmlns="http://www.w3.org/2000/svg" class="size-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
-        </svg>
-        <div>
-          {% for field, errors in form.errors.items %}
-            {% for error in errors %}
-              <p><strong>{{ field|title }}:</strong> {{ error }}</p>
-            {% endfor %}
-          {% endfor %}
-        </div>
-      </div>
+  {# Action Buttons #}
+  <div class="flex items-center gap-2.5 shrink-0 self-start">
+    <div class="flex items-center">
+      {% include 'notes/partials/partial_star_button.html' with note=note %}
     </div>
+
+    {% if not note.is_trashed %}
+      {% include 'notes/partials/note_ai_trigger.html' %}
     {% endif %}
 
-    {# Upload Progress Bar #}
-    <div id="upload_progress_container" class="hidden px-6 pt-3">
-      <div class="p-3 bg-base-200/60 rounded-xl border border-base-200 flex flex-col gap-1.5">
-        <p id="upload_progress_filename" class="text-xs text-base-content/80 font-medium"></p>
-        <progress id="upload_progress_bar" class="progress progress-primary w-full h-1.5" max="100" value="0"></progress>
-      </div>
-    </div>
+    <a href="{% url 'notes:note_detail_page' note.id %}"
+       class="btn btn-ghost btn-sm rounded-lg text-xs font-medium text-base-content/60 hover:text-base-content">
+      Cancel
+    </a>
 
-    {# Editor Textarea #}
-    <textarea id="new_note_body"
-              form="note_form"
-              name="raw_content"
-              data-upload-url="{% url 'notes:note_attachment_presign' note.id %}"
-              placeholder="Start typing your thoughts in markdown...">{{ note.raw_content }}</textarea>
-
-  </article>
+    <button form="note_form"
+            type="submit"
+            formaction="{% url 'notes:note_edit_page' note.id %}"
+            class="btn btn-primary btn-sm px-6 rounded-lg text-primary-content text-xs font-semibold shadow-xs border-0 gap-1.5">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-3.5">
+        <path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z" clip-rule="evenodd" />
+      </svg>
+      <span>Save Changes</span>
+    </button>
+  </div>
 </div>
 
-{% endblock main %}
+{# Tags Row #}
+<div class="flex items-center gap-2 pt-1">
+  {% include 'notes/partials/partial_note_tags.html' with note=note is_owner=True %}
+</div>
+{% endblock note_header %}
+
+{% block note_body %}
+{% if form.errors %}
+<div class="p-6 pb-0">
+  <div class="alert alert-error alert-soft text-xs rounded-xl">
+    <svg xmlns="http://www.w3.org/2000/svg" class="size-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
+    </svg>
+    <div>
+      {% for field, errors in form.errors.items %}
+        {% for error in errors %}
+          <p><strong>{{ field|title }}:</strong> {{ error }}</p>
+        {% endfor %}
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{# Upload Progress Bar #}
+<div id="upload_progress_container" class="hidden px-6 pt-3">
+  <div class="p-3 bg-base-200/60 rounded-xl border border-base-200 flex flex-col gap-1.5">
+    <p id="upload_progress_filename" class="text-xs text-base-content/80 font-medium"></p>
+    <progress id="upload_progress_bar" class="progress progress-primary w-full h-1.5" max="100" value="0"></progress>
+  </div>
+</div>
+
+{# Editor Textarea #}
+<textarea id="new_note_body"
+          form="note_form"
+          name="raw_content"
+          data-upload-url="{% url 'notes:note_attachment_presign' note.id %}"
+          placeholder="Start typing your thoughts in markdown...">{{ note.raw_content }}</textarea>
+{% endblock note_body %}
 
 
 {% block extra_scripts %}
-<script src="https://unpkg.com/easymde/dist/easymde.min.js"></script>
-
-<script>
-  // Error code -> human-readable messages 
-  // These feed into EasyMDE's errorCallback, which dispatches the 'show-toast'
-  // event that the Alpine toastManager in dashboard_base.html listens for.
-  const UPLOAD_ERRORS = {
-      noFileGiven: 'No file was provided.',
-      typeNotAllowed: 'That file type is not allowed. Use PNG, JPEG, GIF, or WebP.',
-      fileTooLarge: 'Image is too large. Maximum size is 5 MB.',
-      invalidFileSize: 'Could not read the file size.',
-      invalidRequest: 'Upload request was invalid.',
-      presignFailed: 'Could not prepare the upload. Please try again.',
-      uploadMissing: 'Upload could not be verified. Please retry.',
-      alreadyCompleted: 'This attachment was already processed.',
-  };
-
-  function uploadErrorMessage(code) {
-      return UPLOAD_ERRORS[code] ?? 'Image upload failed. Please try again.';
-  }
-
-  function getCsrfToken() {
-      return document.cookie
-          .split('; ')
-          .find(c => c.startsWith('csrftoken='))
-          ?.split('=')[1] ?? '';
-  }
-
-  // Active Upload References & Page Unload Handling
-  const activeUploads = new Set();
-  const activeAbortControllers = new Set();
-  const activeProgressMap = new Map(); // tracks concurrent upload states: file -> { loaded, total, name }
-
-  window.addEventListener("beforeunload", () => {
-      for (const xhr of activeUploads) {
-          xhr.abort();
-      }
-      for (const controller of activeAbortControllers) {
-          controller.abort();
-      }
-  });
-
-  // Fetch with Timeout Helper
-  async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
-      const controller = new AbortController();
-      const id = setTimeout(() => controller.abort(), timeoutMs);
-
-      activeAbortControllers.add(controller);
-
-      try {
-          return await fetch(url, {
-              ...options,
-              signal: controller.signal,
-              cache: "no-store",
-          });
-      } catch (err) {
-          if (err.name === "AbortError") {
-              throw new Error("timeout");
-          }
-          throw err;
-      } finally {
-          clearTimeout(id);
-          activeAbortControllers.delete(controller);
-      }
-  }
-
-  // XMLHttpRequest PUT Helper (for Upload Progress)
-  function uploadFileToR2Async(url, file, onProgress) {
-      return new Promise((resolve, reject) => {
-          const xhr = new XMLHttpRequest();
-          activeUploads.add(xhr);
-
-          xhr.open("PUT", url);
-          xhr.setRequestHeader("Content-Type", file.type);
-          xhr.timeout = 60000;
-
-          xhr.upload.onprogress = (e) => {
-              if (!e.lengthComputable) return;
-              onProgress(e.loaded, e.total);
-          };
-
-          xhr.onload = () => {
-              activeUploads.delete(xhr);
-
-              xhr.upload.onprogress = null;
-              xhr.onload = null;
-              xhr.onerror = null;
-              xhr.onabort = null;
-              xhr.ontimeout = null;
-
-              if (xhr.status >= 200 && xhr.status < 300) {
-                  resolve();
-              } else {
-                  reject(new Error("storageFailed"));
-              }
-          };
-
-          xhr.onerror = () => {
-              activeUploads.delete(xhr);
-              reject(new Error("networkError"));
-          };
-
-          xhr.ontimeout = () => {
-              activeUploads.delete(xhr);
-              reject(new Error("timeout"));
-          };
-
-          xhr.onabort = () => {
-              activeUploads.delete(xhr);
-              reject(new Error("aborted"));
-          };
-
-          xhr.send(file);
-      });
-  }
-
-  // State Management: Loading & Progress UI
-  function setEditorLoadingState(isLoading) {
-      const container = document.querySelector('.EasyMDEContainer');
-      const toolbar = container?.querySelector('.editor-toolbar');
-      const saveBtn = document.querySelector('button[type="submit"]');
-
-      if (isLoading) {
-          if (toolbar) {
-              toolbar.style.pointerEvents = 'none';
-              toolbar.style.opacity = '0.5';
-          }
-          if (saveBtn) {
-              saveBtn.disabled = true;
-          }
-      } else {
-          if (toolbar) {
-              toolbar.style.pointerEvents = '';
-              toolbar.style.opacity = '';
-          }
-          if (saveBtn) {
-              saveBtn.disabled = false;
-          }
-      }
-  }
-
-  function updateAllProgress() {
-      const container = document.getElementById("upload_progress_container");
-      const label = document.getElementById("upload_progress_filename");
-      const bar = document.getElementById("upload_progress_bar");
-
-      if (activeProgressMap.size === 0) {
-          container?.classList.add("hidden");
-          setEditorLoadingState(false);
-          return;
-      }
-
-      container?.classList.remove("hidden");
-      setEditorLoadingState(true);
-
-      let totalBytes = 0;
-      let loadedBytes = 0;
-      const filenames = [];
-
-      for (const item of activeProgressMap.values()) {
-          totalBytes += item.total;
-          loadedBytes += item.loaded;
-          filenames.push(item.name);
-      }
-
-      const overallPercent = totalBytes > 0 ? Math.round((loadedBytes / totalBytes) * 100) : 0;
-
-      if (label) {
-          if (activeProgressMap.size === 1) {
-              label.textContent = `Uploading ${filenames[0]}... ${overallPercent}%`;
-          } else {
-              label.textContent = `Uploading ${activeProgressMap.size} images... ${overallPercent}%`;
-          }
-      }
-
-      if (bar) {
-          bar.value = overallPercent;
-      }
-  }
-
-  // ─── 3-step presigned upload ─────────────────────────────────────────────
-  async function uploadImageToR2(file, onSuccess, onError) {
-      // Register initial state for progress aggregation
-      activeProgressMap.set(file, { loaded: 0, total: file.size, name: file.name });
-      updateAllProgress();
-
-      try {
-          const csrfToken = getCsrfToken();
-          const presignUrl = document.getElementById("new_note_body")?.dataset.uploadUrl;
-          if (!presignUrl) {
-              onError("Upload is not configured for this page.");
-              return;
-          }
-
-          // Step 1: Ask backend for presigned upload URL
-          const presignResp = await fetchWithTimeout(
-              presignUrl, {
-                  method: "POST",
-                  headers: {
-                      "Content-Type": "application/json",
-                      "X-CSRFToken": csrfToken,
-                  },
-                  body: JSON.stringify({
-                      filename: file.name,
-                      mime_type: file.type,
-                      size: file.size,
-                  }),
-              },
-              30000
-          );
-
-          if (!presignResp.ok) {
-              let errorCode = "";
-              try {
-                  const errData = await presignResp.json();
-                  errorCode = errData.error;
-              } catch {}
-              console.error("[upload] Step 1 presign failed:", presignResp.status, errorCode);
-              onError(uploadErrorMessage(errorCode));
-              return;
-          }
-
-          const {
-              upload_url,
-              public_url,
-              complete_url,
-          } = await presignResp.json();
-
-          // Step 2: Upload directly to R2
-          await uploadFileToR2Async(
-              upload_url,
-              file,
-              (loaded, total) => {
-                  const item = activeProgressMap.get(file);
-                  if (item) {
-                      item.loaded = loaded;
-                      item.total = total;
-                      updateAllProgress();
-                  }
-              }
-          );
-
-          // Step 3: Tell backend upload finished
-          const completeResp = await fetchWithTimeout(
-              complete_url, {
-                  method: "POST",
-                  headers: {
-                      "X-CSRFToken": csrfToken,
-                  },
-              },
-              30000
-          );
-
-          let finalUrl = public_url;
-
-          if (completeResp.ok) {
-              const data = await completeResp.json();
-              finalUrl = data.url;
-          } else {
-              console.warn(
-                  "[upload] Step 3 failed. Backend will reconcile later."
-              );
-          }
-
-          onSuccess(finalUrl);
-      } catch (err) {
-          console.error("[upload]", err);
-
-          switch (err.message) {
-              case "timeout":
-                  onError("Upload timed out.");
-                  break;
-              case "networkError":
-                  onError("Network error while uploading.");
-                  break;
-              case "storageFailed":
-                  onError("Cloud storage rejected the upload.");
-                  break;
-              case "aborted":
-                  onError("Upload cancelled.");
-                  break;
-              default:
-                  onError("Image upload failed.");
-          }
-      } finally {
-          activeProgressMap.delete(file);
-          updateAllProgress();
-      }
-  }
-
-  // EasyMDE Initialisation 
-  function initNoteEditor(content) {
-      const el = (content.matches && content.matches('#new_note_body')) ?
-          content :
-          (content.querySelector && content.querySelector('#new_note_body'));
-      if (!el || el.dataset.easymdeInit) return;
-      el.dataset.easymdeInit = 'true';
-
-      new EasyMDE({
-          element: el,
-          minHeight: '480px',
-          spellChecker: false,
-          placeholder: 'Start typing...',
-          status: ['lines', 'words'],
-          toolbar: [
-              'heading', '|',
-              'bold', 'italic', 'strikethrough', '|',
-              'quote', 'unordered-list', 'ordered-list', '|',
-              'code', '|',
-              'link', 'upload-image', 'table',
-          ],
-
-          // Custom upload function takes full control of the upload lifecycle.
-          // When imageUploadFunction is set, imageUploadEndpoint is ignored by EasyMDE.
-          uploadImage: true,
-          imageUploadFunction: uploadImageToR2,
-
-          // Client-side pre-flight guards (EasyMDE runs these BEFORE calling
-          // imageUploadFunction, so the user gets instant feedback before any network call).
-          imageAccept: 'image/png, image/jpeg, image/gif, image/webp',
-          imageMaxSize: 5 * 1024 * 1024, // keep in sync with MAX_IMAGE_SIZE in views.py
-          imagePathAbsolute: true,
-
-          // All errors — both EasyMDE's built-in pre-flight and our custom errors
-          // passed via onError() — land here. We dispatch as the 'show-toast'
-          // CustomEvent that the Alpine toastManager in dashboard_base.html listens for.
-          errorCallback: (message) => {
-              window.dispatchEvent(new CustomEvent('show-toast', {
-                  detail: {
-                      message,
-                      level: 'error'
-                  },
-              }));
-          },
-      });
-  }
-
-  document.addEventListener('DOMContentLoaded', () => {
-      initNoteEditor(document.body);
-      htmx.onLoad((content) => initNoteEditor(content));
-  });
-</script>
-
+<script src="https://unpkg.com/easymde@2.21.0/dist/easymde.min.js"></script>
+<script defer src="{% static 'js/note-editor.js' %}"></script>
 {% endblock extra_scripts %}

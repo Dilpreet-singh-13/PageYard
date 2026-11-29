@@ -1,14 +1,14 @@
 {% for tag in tags %}
   {% include "notes/partials/partial_tag_item.html" with tag=tag %}
 {% empty %}
-  <li class="py-16 px-4 flex flex-col items-center justify-center text-center select-none">
-    <div class="size-12 rounded-2xl bg-base-200/80 flex items-center justify-center mb-3 text-base-content/40 border border-base-300/40">
-      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6 text-base-content/50">
+  <li id="tags-empty-state" class="py-16 px-4 flex flex-col items-center justify-center text-center select-none">
+    <div class="size-11 rounded-2xl bg-base-200/80 flex items-center justify-center mb-3 text-base-content/50 border border-base-300/40">
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5">
         <path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z" />
         <path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6Z" />
       </svg>
     </div>
-    <h3 class="font-display text-base font-semibold text-base-content">No tags found</h3>
-    <p class="text-xs text-base-content/60 mt-1 max-w-xs">Create a tag above to start categorizing your pages into dedicated subjects.</p>
+    <h3 class="font-display text-base font-semibold text-base-content">No tags yet</h3>
+    <p class="text-xs text-base-content/60 mt-1 max-w-xs">Create a tag above to start organizing your pages by topic.</p>
   </li>
 {% endfor %}

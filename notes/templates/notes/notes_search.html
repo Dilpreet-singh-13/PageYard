@@ -3,7 +3,28 @@
 {% block title %}Search | PageYard{% endblock title %}
 
 {% block main %}
-<div class="flex flex-col gap-6 max-w-6xl mx-auto" x-data="{ filtersOpen: {% if request.GET.tag or request.GET.start_date or request.GET.end_date or request.GET.is_starred or request.GET.title_only %}true{% else %}false{% endif %} }">
+<div class="flex flex-col gap-6 max-w-6xl mx-auto"
+     x-data="{
+       filtersOpen: {% if request.GET.tag or request.GET.start_date or request.GET.end_date or request.GET.is_starred or request.GET.title_only %}true{% else %}false{% endif %},
+       q: '{{ request.GET.q|default:""|escapejs }}',
+       tag: '{{ request.GET.tag|default:""|escapejs }}',
+       startDate: '{{ request.GET.start_date|default:""|escapejs }}',
+       endDate: '{{ request.GET.end_date|default:""|escapejs }}',
+       isStarred: {% if request.GET.is_starred == 'true' or request.GET.is_starred == 'on' %}true{% else %}false{% endif %},
+       titleOnly: {% if request.GET.title_only == 'true' or request.GET.title_only == 'on' %}true{% else %}false{% endif %},
+       get hasActiveSearch() {
+         return Boolean(this.q.trim() || this.tag || this.startDate || this.endDate || this.isStarred || this.titleOnly);
+       },
+       resetAll() {
+         this.q = '';
+         this.tag = '';
+         this.startDate = '';
+         this.endDate = '';
+         this.isStarred = false;
+         this.titleOnly = false;
+         this.$nextTick(() => htmx.trigger(this.$refs.searchForm, 'submit'));
+       }
+     }">
 
   {# ── Header ─────────────────────────────────────────────────── #}
   <header class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -20,13 +41,6 @@
       <a href="{% url 'notes:all_notes_view' %}"
          class="btn btn-ghost btn-sm rounded-lg text-base-content/70 hover:bg-base-100 text-xs font-medium gap-1.5 border border-base-200/80">
         <span>View All Pages</span>
-      </a>
-      <a href="{% url 'notes:new_note_page' %}"
-         class="btn btn-primary btn-sm rounded-lg text-primary-content text-xs font-semibold gap-1.5 shadow-xs border-0">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-4">
-          <path d="M10.75 4.75a.75.75 0 0 0-1.5 0v4.5h-4.5a.75.75 0 0 0 0 1.5h4.5v4.5a.75.75 0 0 0 1.5 0v-4.5h4.5a.75.75 0 0 0 0-1.5h-4.5v-4.5Z" />
-        </svg>
-        <span>New Page</span>
       </a>
     </div>
   </header>
@@ -51,9 +65,9 @@
         </svg>
         <input type="text"
                name="q"
-               value="{{ request.GET.q|default:'' }}"
-               placeholder="Search by note title or content..."
-               class="input input-sm h-11 w-full rounded-xl pl-10 pr-10 bg-base-200/50 border border-base-300/50 text-sm placeholder:text-base-content/40 focus:bg-base-100 focus:border-primary focus:outline-hidden transition-all" />
+               x-model="q"
+               placeholder="Search by page title or content..."
+               class="input input-sm h-11 w-full rounded-xl pl-10 pr-10 bg-base-200/50 border border-base-300/50 text-base sm:text-sm placeholder:text-base-content/40 focus:bg-base-100 focus:border-primary focus:outline-hidden transition-all" />
         <span id="search-spinner" class="htmx-indicator loading loading-spinner loading-xs text-primary absolute right-3.5"></span>
       </div>
 
@@ -68,7 +82,9 @@
         </button>
 
         <button type="button"
-                @click="$refs.searchForm.reset(); $nextTick(() => htmx.trigger($refs.searchForm, 'submit'));"
+                x-show="hasActiveSearch"
+                x-cloak
+                @click="resetAll()"
                 class="btn btn-ghost btn-sm h-11 px-3.5 text-xs font-medium text-base-content/60 hover:text-base-content hover:bg-base-200/60 rounded-xl">
           Reset
         </button>
@@ -90,55 +106,55 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 items-end">
         {# Tag Select #}
         <div class="flex flex-col gap-1">
-          <label class="text-[10px] font-bold text-base-content/50 uppercase tracking-wider">Tag</label>
-          <select name="tag" class="select select-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-xs font-medium text-base-content/80 focus:border-primary focus:outline-hidden">
-            <option value="">All Tags</option>
+          <label class="text-xs font-medium text-base-content/70">Tag</label>
+          <select name="tag" x-model="tag" class="select select-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-base sm:text-xs font-medium text-base-content/80 focus:border-primary focus:outline-hidden">
+            <option value="">All tags</option>
             {% for tag in user_tags %}
-              <option value="{{ tag.id }}" {% if request.GET.tag == tag.id|stringformat:"s" %}selected{% endif %}>{{ tag.name }}</option>
+              <option value="{{ tag.id }}">{{ tag.name }}</option>
             {% endfor %}
           </select>
         </div>
 
         {# Updated After #}
         <div class="flex flex-col gap-1">
-          <label class="text-[10px] font-bold text-base-content/50 uppercase tracking-wider">Updated After</label>
+          <label class="text-xs font-medium text-base-content/70">Updated after</label>
           <input type="date"
                  name="start_date"
-                 value="{{ request.GET.start_date|default:'' }}"
-                 class="input input-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-xs text-base-content/80 focus:border-primary focus:outline-hidden" />
+                 x-model="startDate"
+                 class="input input-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-base sm:text-xs text-base-content/80 focus:border-primary focus:outline-hidden" />
         </div>
 
         {# Updated Before #}
         <div class="flex flex-col gap-1">
-          <label class="text-[10px] font-bold text-base-content/50 uppercase tracking-wider">Updated Before</label>
+          <label class="text-xs font-medium text-base-content/70">Updated before</label>
           <input type="date"
                  name="end_date"
-                 value="{{ request.GET.end_date|default:'' }}"
-                 class="input input-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-xs text-base-content/80 focus:border-primary focus:outline-hidden" />
+                 x-model="endDate"
+                 class="input input-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-base sm:text-xs text-base-content/80 focus:border-primary focus:outline-hidden" />
         </div>
 
         {# Starred Toggle #}
         <div class="flex flex-col gap-1">
-          <span class="text-[10px] font-bold text-base-content/50 uppercase tracking-wider">Status</span>
+          <span class="text-xs font-medium text-base-content/70">Status</span>
           <label class="cursor-pointer h-9 px-3 rounded-lg bg-base-200/50 border border-base-300/50 flex items-center justify-between hover:bg-base-200/80 transition-colors group">
             <span class="text-xs font-medium text-base-content/70 group-hover:text-base-content transition-colors">Starred only</span>
             <input type="checkbox"
                    name="is_starred"
                    value="true"
-                   {% if request.GET.is_starred == 'true' or request.GET.is_starred == 'on' %}checked{% endif %}
+                   x-model="isStarred"
                    class="toggle toggle-xs toggle-warning" />
           </label>
         </div>
 
         {# Title Match Toggle #}
         <div class="flex flex-col gap-1">
-          <span class="text-[10px] font-bold text-base-content/50 uppercase tracking-wider">Search Scope</span>
+          <span class="text-xs font-medium text-base-content/70">Search scope</span>
           <label class="cursor-pointer h-9 px-3 rounded-lg bg-base-200/50 border border-base-300/50 flex items-center justify-between hover:bg-base-200/80 transition-colors group">
             <span class="text-xs font-medium text-base-content/70 group-hover:text-base-content transition-colors">Title match only</span>
             <input type="checkbox"
                    name="title_only"
                    value="true"
-                   {% if request.GET.title_only == 'true' or request.GET.title_only == 'on' %}checked{% endif %}
+                   x-model="titleOnly"
                    class="toggle toggle-xs toggle-primary" />
           </label>
         </div>

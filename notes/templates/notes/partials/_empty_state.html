@@ -1,8 +1,8 @@
 {# Reusable empty state partial #}
-{# Context: icon_svg (optional), heading (required), description (optional), cta_url (optional), cta_text (optional) #}
-<div class="col-span-full py-16 px-4 flex flex-col items-center justify-center bg-base-100/70 border border-base-200/80 rounded-2xl text-center">
+{# Context: icon_svg (optional), heading (required), description (optional), cta_url (optional), cta_text (optional), cta_style ('primary' | 'ghost') #}
+<div class="col-span-full py-14 px-4 flex flex-col items-center justify-center bg-base-100/70 border border-base-200/80 rounded-2xl text-center">
     {% if icon_svg %}
-    <div class="size-12 rounded-2xl bg-base-200/80 flex items-center justify-center mb-3 text-base-content/50 border border-base-300/40">
+    <div class="size-11 rounded-2xl bg-base-200/80 flex items-center justify-center mb-3 text-base-content/50 border border-base-300/40">
         {{ icon_svg|safe }}
     </div>
     {% endif %}
@@ -11,7 +11,8 @@
         <p class="text-xs text-base-content/60 mt-1 max-w-sm">{{ description }}</p>
     {% endif %}
     {% if cta_url and cta_text %}
-        <a href="{{ cta_url }}" class="btn btn-primary btn-sm rounded-lg text-primary-content text-xs font-medium mt-4 shadow-xs border-0">
+        <a href="{{ cta_url }}"
+           class="btn btn-sm rounded-lg text-xs font-medium mt-4 {% if cta_style == 'ghost' %}btn-ghost text-base-content/70 hover:text-base-content border border-base-200/80{% else %}btn-primary text-primary-content shadow-xs border-0{% endif %}">
             {{ cta_text }}
         </a>
     {% endif %}

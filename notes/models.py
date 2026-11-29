@@ -15,15 +15,15 @@ PLAIN_PREVIEW_MAX_LENGTH = 250
 # then inline markers, then block-level prefixes.
 _STRIP_MD_PATTERNS: list[tuple[str, str]] = [
     (r"!\[([^\]]*)\]\([^)]*\)", r"\1"),  # images  → alt text
-    (r"\[([^\]]*)\]\([^)]*\)", r"\1"),   # links   → label text
-    (r"`{1,3}[^`]*`{1,3}", ""),           # inline code / fenced spans
-    (r"^#{1,6}\s+", ""),                  # headings
-    (r"^>\s?", ""),                        # blockquotes
-    (r"^[-*+]\s+", ""),                   # unordered list markers
-    (r"^\d+\.\s+", ""),                   # ordered list markers
-    (r"[*_]{1,3}", ""),                   # bold / italic markers
-    (r"~{2}", ""),                         # strikethrough markers
-    (r"^---+$", ""),                       # horizontal rules
+    (r"\[([^\]]*)\]\([^)]*\)", r"\1"),  # links   → label text
+    (r"`{1,3}[^`]*`{1,3}", ""),  # inline code / fenced spans
+    (r"^#{1,6}\s+", ""),  # headings
+    (r"^>\s?", ""),  # blockquotes
+    (r"^[-*+]\s+", ""),  # unordered list markers
+    (r"^\d+\.\s+", ""),  # ordered list markers
+    (r"[*_]{1,3}", ""),  # bold / italic markers
+    (r"~{2}", ""),  # strikethrough markers
+    (r"^---+$", ""),  # horizontal rules
 ]
 _STRIP_MD_COMPILED = [(re.compile(p, re.MULTILINE), r) for p, r in _STRIP_MD_PATTERNS]
 
@@ -38,6 +38,7 @@ def _make_plain_preview(raw_content: str) -> str:
     if len(text) > PLAIN_PREVIEW_MAX_LENGTH:
         return text[:PLAIN_PREVIEW_MAX_LENGTH] + "\u2026"
     return text
+
 
 # Kept in sync with build_attachment_key() inside utils
 # scans for public/images/<user_id>/<note_id>/<attachment_uuid>.<ext>
@@ -86,7 +87,9 @@ class Note(models.Model):
     title = models.CharField(max_length=256, default="Untitled")
     raw_content = models.TextField(blank=True, default="")
     rendered_content = models.TextField(blank=True, default="")
-    plain_preview = models.CharField(max_length=PLAIN_PREVIEW_MAX_LENGTH + 1, blank=True, default="")
+    plain_preview = models.CharField(
+        max_length=PLAIN_PREVIEW_MAX_LENGTH + 1, blank=True, default=""
+    )
     is_starred = models.BooleanField(default=False, db_index=True)
     status = models.CharField(
         max_length=8, choices=Status, default=Status.ACTIVE, db_index=True
@@ -158,7 +161,7 @@ class Note(models.Model):
         Reconciles NoteAttachments against raw_content.
         Marks attachments missing from the text as orphaned, and un-orphans any that have been re-added.
         """
-        # this function is overall quite well optimized as we avoid pulling attachments into memory 
+        # this function is overall quite well optimized as we avoid pulling attachments into memory
         # and useing python to iterate in a for loop
         # instead Django convets these directly into SQL statements executed on the DB
 
@@ -187,6 +190,45 @@ class Note(models.Model):
 
     def __str__(self) -> str:
         return self.title
+
+
+class AIArtifact(models.Model):
+    """Stores the latest generated AI artifact of each type for a note."""
+
+    class ArtifactType(models.TextChoices):
+        SUMMARY = "summary", "Summary"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    note = models.ForeignKey(
+        Note,
+        on_delete=models.CASCADE,
+        related_name="ai_artifacts",
+    )
+    artifact_type = models.CharField(max_length=32, choices=ArtifactType.choices)
+    payload = models.JSONField(
+        default=dict,
+        help_text="Structured output; the payload shape depends on artifact type.",
+    )
+    provider_name = models.CharField(max_length=64)
+    model_name = models.CharField(max_length=128)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    input_hash = models.CharField(
+        max_length=64,
+        help_text="SHA-256 of the full AI request plus provider and model.",
+    )
+
+    class Meta:
+        ordering = ["-updated_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["note", "artifact_type"],
+                name="notes_ai_artifact_note_type_uniq",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_artifact_type_display()} for note {self.note_id}"
 
 
 class NoteAttachment(models.Model):

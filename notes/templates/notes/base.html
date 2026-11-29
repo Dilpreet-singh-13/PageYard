@@ -1,20 +1,31 @@
 {% load django_htmx %}
 {% load static %}
 <!doctype html>
-<html lang="en" class="scroll-smooth" x-data x-bind:data-theme="$store.theme.current">
+{# Change this pair to use another light/dark theme defined in input.css. #}
+<html lang="en"
+      class="scroll-smooth"
+      data-theme-light="moss"
+      data-theme-dark="moss-dusk"
+      x-data
+      x-bind:data-theme="$store.theme.current">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport"
-          content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta http-equiv="X-UA-Compatible" content="ie=edge">
 
     {# Blocking, non-deferred — runs before first paint so there's no flash of #}
     {# the wrong theme while waiting for Alpine to load and hydrate. #}
     <script>
         (function () {
-            var stored = localStorage.getItem('pageyard-theme');
-            var theme = stored || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'moss-dusk' : 'moss');
-            document.documentElement.setAttribute('data-theme', theme);
+            const root = document.documentElement;
+            const lightTheme = root.dataset.themeLight;
+            const darkTheme = root.dataset.themeDark;
+            const storedTheme = localStorage.getItem('pageyard-theme');
+            const isStoredThemeValid = storedTheme === lightTheme || storedTheme === darkTheme;
+            const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+            let theme = storedTheme;
+            if (!isStoredThemeValid) theme = prefersDark ? darkTheme : lightTheme;
+            root.dataset.theme = theme;
         })();
     </script>
 
@@ -25,54 +36,8 @@
     <link rel="stylesheet" href="{% static 'css/fonts.css' %}">
     <link rel="stylesheet" href="{% static 'css/main.css' %}">
 
-    {# Alpine: theme store + toast manager — reads back the value the blocking script above already set, so there's no divergence #}
-    <script>
-        document.addEventListener('alpine:init', () => {
-            // ── Theme persistence ──────────────────────────────────
-            Alpine.store('theme', {
-                current: document.documentElement.getAttribute('data-theme') || 'moss',
-                toggle() {
-                    this.current = this.current === 'moss' ? 'moss-dusk' : 'moss';
-                    localStorage.setItem('pageyard-theme', this.current);
-                },
-                get isDark() { return this.current === 'moss-dusk'; },
-            });
-
-            // ── Tag editing UI state (used by tags page) ──────────
-            Alpine.store('tag_ui', {
-                editTagId: null,
-                start_edit(id) { this.editTagId = id; },
-                stop_edit()    { this.editTagId = null; },
-            });
-
-            // ── Toast manager ─────────────────────────────────────
-            Alpine.data('toastManager', () => ({
-                toasts: [],
-                counter: 0,
-                init() {
-                    // Hydrate Django messages from server-rendered JSON
-                    const el = document.getElementById('django-messages-json'); 
-                    if (el) {
-                        try {
-                            const msgs = JSON.parse(el.textContent);
-                            msgs.forEach(m => this.add(m));
-                        } catch(e) { /* ignore parse errors */ }
-                    }
-                },
-                add(detail) {
-                    const id = ++this.counter;
-                    this.toasts.push({ message: detail.message, level: detail.level, id });
-                    setTimeout(() => {
-                        this.toasts = this.toasts.filter(t => t.id !== id);
-                    }, 3500);
-                },
-                remove(id) {
-                    this.toasts = this.toasts.filter(t => t.id !== id);
-                }
-            }));
-        });
-    </script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script defer src="{% static 'js/app.js' %}"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.5/dist/cdn.min.js"></script>
     {% htmx_script %}
 
     {% block head %}
@@ -80,7 +45,7 @@
 </head>
 <body hx-headers='{"x-csrftoken": "{{ csrf_token }}"}' class="antialiased selection:bg-primary selection:text-primary-content">
 
-{# ── Unified toast container ──────────────────────────────────── #}
+{# Unified toast container #}
 {# Listens for both Alpine-hydrated Django messages AND HTMX show-toast events #}
 <div x-data="toastManager" @show-toast.window="add($event.detail)"
     class="toast toast-top toast-center z-[100] mt-4">
