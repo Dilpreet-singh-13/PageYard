@@ -1,6 +1,6 @@
 <a
   href="{% url 'notes:note_detail_page' note.id %}"
-  class="group relative flex flex-col bg-base-100 rounded-xl p-4 sm:p-5 border border-base-200/90 shadow-2xs hover:border-primary/40 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 h-full overflow-hidden {% if note.is_starred and not note.is_trashed %}ring-1 ring-warning/30 bg-gradient-to-b from-warning/[0.03] to-transparent{% endif %} {% if note.is_trashed %}opacity-75 border-error/20{% endif %}"
+  class="group relative flex flex-col bg-base-100 rounded-xl p-4 sm:p-5 border border-base-200/90 shadow-2xs hover:border-primary/40 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 h-full overflow-hidden {% if note.is_trashed %}opacity-75 border-error/20{% endif %}"
 >
   {# Top row: title & actions #}
   <div class="flex justify-between items-start w-full gap-2 mb-1.5">

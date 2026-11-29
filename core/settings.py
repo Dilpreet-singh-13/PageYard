@@ -411,7 +411,7 @@ LOGGING = {
 AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini")
 _DEFAULT_AI_MODELS = {
     "gemini": "gemini-3.8-flash",
-    "openrouter": "baidu/ernie-5.5-flash-preview",
+    "openrouter": "baidu/ernie-5.5-flash-preview:free",
 }
 AI_MODEL = os.getenv(
     "AI_MODEL", _DEFAULT_AI_MODELS.get(AI_PROVIDER, "gemini-3.8-flash")

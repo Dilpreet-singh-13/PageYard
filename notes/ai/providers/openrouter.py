@@ -48,6 +48,12 @@ class OpenRouterProvider(BaseAIProvider):
                     "OpenRouter is temporarily rate limiting requests. Try again shortly.",
                     status_code=503,
                 ) from exc
+            if status_code == 404:
+                raise AIProviderError(
+                    f"OpenRouter has no available endpoint for model '{self.model_name}'. "
+                    "Check the model ID and its availability.",
+                    status_code=503,
+                ) from exc
             if status_code >= 500:
                 raise AIProviderError(
                     "OpenRouter is temporarily unavailable. Try again shortly.",

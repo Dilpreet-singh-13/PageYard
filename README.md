@@ -1,8 +1,9 @@
 # PageYard
 
-A personal, markdown-based note taking web app. Create notes with rich formatting, upload images, organize everything with tags and keep things clean with a soft-delete trash and background cleanup jobs.
-
-Built with Django, HTMX, Alpine.js, Tailwind CSS, Redis, Celery, and S3/R2-compatible storage.
+PageYard is a markdown-based note-taking web app for creating, organizing, and
+searching personal notes. It combines a Markdown editor with rich rendering,
+image upload support and an optional AI assistant for
+working with a note.
 
 ## Tech Stack
 
@@ -12,29 +13,36 @@ Built with Django, HTMX, Alpine.js, Tailwind CSS, Redis, Celery, and S3/R2-compa
 - **Cache**: Redis (Upstash or local) via `django-redis` for rate limiting and app caching (falls back to in-memory `LocMemCache` in local dev)
 - **Task Queue & Scheduler**: Celery & Celery Beat (RabbitMQ broker, Redis result backend) for automated cleanup
 - **Object Storage**: Cloudflare R2 / AWS S3 via `django-storages` and `boto3` (client-side presigned direct uploads)
-- **Markdown & Sanitization**: Python-Markdown + `pymdown-extensions` (Pygments syntax highlighting, Mermaid diagrams, MathJax/LaTeX, task lists, admonitions) sanitized with Rust-based `nh3`
+- **AI**: Provider interface with Google Gemini and OpenRouter implementations
+- **Markdown & Sanitization**: Python-Markdown + `pymdown-extensions` (Pygments syntax highlighting, Mermaid diagrams, LaTeX/math, task lists, admonitions) sanitized with `nh3`
 - **Auth**: `django-allauth` (email authentication + Google OAuth2)
 - **Typography**: Self-hosted webfonts (Manrope, Fraunces, JetBrains Mono)
 
 ## Features
 
 - **Rich Markdown Editing & Rendering**:
-  - Live markdown preview with syntax highlighting (Pygments), Mermaid diagrams, LaTeX/math formulas, task lists with checkboxes, admonitions/callouts, and tables.
-  - Safe HTML rendering with `nh3` sanitization (blocks XSS while preserving formatting and code blocks).
+  - Markdown editing with EasyMDE and rendered note pages with syntax highlighting (Pygments), Mermaid diagrams, LaTeX/math formulas (KaTeX), task lists, admonitions/callouts, tables, footnotes, and more.
+  - Server-side HTML sanitization with `nh3` before rendered note content is displayed.
   - Plain-text preview generation stripped of markdown markers for clean dashboard card previews.
   - Efficient rendering: skips re-rendering when only note metadata (starred, trashed) changes.
+- **AI Assistant (optional)**:
+  - Summarize a note, ask questions grounded in that note, or select Markdown in edit mode for grammar fixes, rephrasing, concise rewrites, or a custom instruction.
+  - Review a proposed edit before applying it; the note is unchanged until the user applies the suggestion.
+  - Summary results for saved note versions are cached and invalidated when the source, provider, or model changes. Draft summaries are not persisted.
+  - Gemini and OpenRouter are selectable providers. Configure the matching API key and provider in the environment; the OpenRouter default is `baidu/ernie-5.5-flash-preview:free`.
+  - AI calls are synchronous, non-streaming requests. Note content and prompts are sent to the configured AI provider. Requests are limited to 10 per minute per user, with bounded note, selection, and conversation context.
 - **Image Support & Direct Object Storage**:
   - Direct presigned uploads to Cloudflare R2 (or any S3-compatible store) — images upload straight from the browser to the bucket without choking the Django server.
-  - Automatic attachment reconciliation on note save: detects images added or removed from markdown text.
-  - Cascade cleanup: deleting a note deletes its DB attachments and removes the files from R2.
+  - Upload records track pending and completed uploads; note saves reconcile attachments referenced in Markdown.
+  - Deleting a note deletes its attachment records and associated objects from storage.
 - **Organization & Tags**:
   - Multi-tag support with instant search and inline tag chips on notes.
   - Dedicated tags management page (create, rename, delete).
-  - Star / pin notes for quick access from the dashboard.
+  - Star notes for quick access from the dashboard.
 - **Trash & Auto-Purge**:
   - Soft delete with a 30-day retention window.
   - Restore notes or empty trash manually at any time.
-  - Celery background job automatically purges expired notes and deletes their associated image files.
+  - Celery background jobs purge expired notes and orphaned attachments, and reconcile stale pending uploads.
 - **Background Jobs (Celery & Celery Beat)**:
   - `sweep_trashed_notes`: Purges notes in trash older than 30 days.
   - `sweep_orphaned_attachments`: Removes image attachments unreferenced in markdown older than 30 days.
@@ -43,20 +51,20 @@ Built with Django, HTMX, Alpine.js, Tailwind CSS, Redis, Celery, and S3/R2-compa
   - Search by query, filter by tags, starred status, and date ranges.
   - Supports PostgreSQL full-text search (GIN-indexed search vector) with fallback search for SQLite.
 - **UI & Experience**:
-  - Custom DaisyUI themes: `pageyard` (light) and `pageyard-dusk` (dark).
+  - Multiple custom DaisyUI light/dark theme pairs. The active pair is `moss` and `moss-dusk`; change the pair in `notes/templates/notes/base.html`.
   - Mobile bottom navigation dock and keyboard shortcuts modal (`?`).
   - HTMX toast notifications for async feedback.
+- **Authentication**:
+  - Email/password accounts and optional Google OAuth sign-in through `django-allauth`.
 
 ## Local Development Setup
 
 #### Prerequisites
 
 1. **Python**: Python 3.13 or higher.
-2. **Node.js**: Node.js 18+ (for compiling Tailwind CSS).
-3. **Database**: PostgreSQL (recommended) or SQLite for quick local setup.
-4. **Redis & RabbitMQ** *(Optional for basic dev)*:
-   - Celery requires RabbitMQ as a broker and Redis as a result backend.
-   - For local development with `DEBUG=True`, Django automatically falls back to in-memory cache if `REDIS_URL` is omitted.
+2. **Node.js and npm**: Required to build or watch Tailwind CSS.
+3. **Database**: PostgreSQL is recommended; SQLite can be used for local development.
+4. **Redis and RabbitMQ**: Optional if you are not running background jobs locally. Redis can be omitted with `DEBUG=True`; Celery tasks require a RabbitMQ broker, and Redis is used for Celery results when configured.
 
 ### 1. Clone the Repository
 
@@ -89,14 +97,35 @@ Create a `.env` file in the project root:
 cp .env.example .env
 ```
 
-Open `.env` and fill in your values. For quick local testing:
+On PowerShell, use `Copy-Item .env.example .env`.
+
+Open `.env` and set values for your setup:
 - `DEBUG=True`
 - `DJANGO_SECRET_KEY`: Set any random string for development.
-- `DATABASE_URL`: `postgres://user:password@localhost:5432/pageyard_db` or `sqlite:///db.sqlite3`
-- `REDIS_URL`: `redis://127.0.0.1:6379/0` (or an Upstash Redis URL)
-- `RABBITMQ_URL`: `amqp://guest:guest@localhost:5672//` (or CloudAMQP URL)
-- `R2_*` / `AWS_*`: Your Cloudflare R2 bucket credentials and public domain.
-- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`: From Google Cloud Console (if using Google login).
+- `DATABASE_URL`: `postgres://user:password@localhost:5432/pageyard_db`, or `sqlite:///db.sqlite3` for SQLite.
+- `REDIS_URL`: `redis://127.0.0.1:6379/0` (or an Upstash Redis URL). It can be omitted for local development with `DEBUG=True`.
+- `RABBITMQ_URL`: `amqp://guest:guest@localhost:5672//` (or a CloudAMQP URL) if running Celery. In local debug mode, the app defaults to a local RabbitMQ URL.
+- `R2_*` / `AWS_*`: Provide your S3-compatible storage settings to use image uploads. The settings module expects these variables to be present.
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`: Provide these variables; use real credentials to enable Google login.
+
+AI is optional. Select one supported provider and provide its matching key:
+
+```dotenv
+AI_PROVIDER=gemini
+GEMINI_API_KEY=your-gemini-api-key
+```
+
+Or configure OpenRouter:
+
+```dotenv
+AI_PROVIDER=openrouter
+OPENROUTER_API_KEY=your-openrouter-api-key
+```
+
+`AI_MODEL` is optional and defaults according to `AI_PROVIDER`. If you set it
+explicitly, use a model ID supported by that provider. `AI_TIMEOUT_SECONDS`
+defaults to 50 seconds; keep it lower than the web server and proxy timeouts.
+The AI assistant sends note content to the selected external provider.
 
 #### Cloudflare R2 CORS Configuration
 
@@ -124,16 +153,16 @@ Because image uploads are sent via direct `PUT` requests straight from your brow
 ### 4. Database Migrations
 
 ```bash
-uv run manage.py migrate    # or `python manage.py migrate`
+uv run python manage.py migrate
 ```
 
 Create a superuser to access the Django admin:
 
 ```bash
-uv run manage.py createsuperuser
+uv run python manage.py createsuperuser
 ```
 
-### 5. Compile Tailwind CSS
+### 5. Build Tailwind CSS
 
 Install frontend dependencies:
 
@@ -156,7 +185,7 @@ npm run build-css
 ### 6. Run the Development Server
 
 ```bash
-uv run manage.py runserver    # or `python manage.py runserver`
+uv run python manage.py runserver
 ```
 
 The app will be available at [http://127.0.0.1:8000](http://127.0.0.1:8000).
@@ -214,26 +243,37 @@ PageYard/
 │   ├── urls.py             # Root URL routing
 │   └── wsgi.py
 ├── notes/                  # Main notes application
+│   ├── ai/                 # AI prompts, forms, services, views, and provider adapters
+│   │   └── providers/       # Provider interface, Gemini, and OpenRouter
 │   ├── constants.py        # Retention periods and pagination constants
 │   ├── forms.py            # Forms for Note and Tag models
-│   ├── models.py           # Note, Tag, and NoteAttachment models
+│   ├── models.py           # Note, Tag, NoteAttachment, and AIArtifact models
 │   ├── render.py           # Markdown rendering pipeline & nh3 sanitization
 │   ├── signals.py          # Post-delete signal for R2 file cleanup
 │   ├── storage.py          # Boto3 client helper for Cloudflare R2
-│   ├── tasks.py            # Celery tasks (trash, orphaned attachment sweeps)
+│   ├── tasks.py            # Celery cleanup and upload-reconciliation jobs
 │   ├── templates/notes/    # Note views and HTMX partials
+│   ├── tests/              # AI and attachment tests
 │   ├── urls.py             # URLs for notes, tags, trash, and upload presigning
 │   ├── utils.py            # Presigned keys, R2 checks, toast triggers
 │   └── views.py            # Main application logic
 ├── static/
-│   ├── css/                # Custom styles (admonitions, editor, pygments, fonts)
-│   │   └── main.css        # Compiled Tailwind CSS output
-│   └── fonts/              # Self-hosted fonts (Fraunces, JetBrains Mono, Manrope)
-├── input.css               # Tailwind CSS v4 config & DaisyUI custom themes
+│   ├── css/                # Compiled styles and component styles
+│   ├── fonts/              # Self-hosted fonts
+│   └── js/                 # Editor, rendering, AI assistant, and app scripts
+├── input.css               # Tailwind CSS v4 config and DaisyUI themes
 ├── package.json            # Node.js dependencies (@tailwindcss/cli, daisyui)
 ├── pyproject.toml          # Python dependencies & metadata
 ├── uv.lock                 # UV lockfile
 └── manage.py               # Django management script
+```
+
+## Tests
+
+Run the Django tests with:
+
+```bash
+uv run python manage.py test notes.tests
 ```
 
 ## License

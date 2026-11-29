@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory, SimpleTestCase, override_settings
-from httpx2 import ReadTimeout
+from httpx2 import HTTPStatusError, ReadTimeout, Request, Response
 
 from notes.ai.constants import MAX_TITLE_CHARS
 from notes.ai.forms import AskForm, NoteSourceForm, TransformForm
@@ -174,7 +174,7 @@ class AIProviderTests(SimpleTestCase):
         request = build_summary_prompt(title="Title", markdown="Body")
 
         result = OpenRouterProvider(
-            model="baidu/ernie-5.5-flash-preview", timeout=45
+            model="baidu/ernie-5.5-flash-preview:free", timeout=45
         ).generate_text(request)
 
         self.assertEqual(result, "Generated text")
@@ -186,7 +186,7 @@ class AIProviderTests(SimpleTestCase):
                 "Content-Type": "application/json",
             },
             json={
-                "model": "baidu/ernie-5.5-flash-preview",
+                "model": "baidu/ernie-5.5-flash-preview:free",
                 "messages": [
                     {"role": "system", "content": request.system_instruction},
                     {"role": "user", "content": request.input_text},
@@ -218,6 +218,26 @@ class AIProviderTests(SimpleTestCase):
 
         self.assertEqual(error.exception.status_code, 504)
 
+    @override_settings(OPENROUTER_API_KEY="test-key")
+    @patch("notes.ai.providers.openrouter.httpx2.Client")
+    def test_openrouter_explains_unavailable_model_endpoint(self, client_class):
+        request = Request("POST", OpenRouterProvider.api_url)
+        response = Response(404, request=request)
+        client = Mock()
+        client.post.return_value.raise_for_status.side_effect = HTTPStatusError(
+            "Not Found", request=request, response=response
+        )
+        client_class.return_value.__enter__.return_value = client
+        ai_request = build_summary_prompt(title="Title", markdown="Body")
+
+        with self.assertRaises(AIProviderError) as error:
+            OpenRouterProvider(
+                model="baidu/ernie-5.5-flash-preview:free", timeout=45
+            ).generate_text(ai_request)
+
+        self.assertEqual(error.exception.status_code, 503)
+        self.assertIn("no available endpoint", str(error.exception))
+
     @override_settings(
         AI_PROVIDER="gemini",
         AI_MODEL="configured-model",
@@ -235,7 +255,7 @@ class AIProviderTests(SimpleTestCase):
 
     @override_settings(
         AI_PROVIDER="openrouter",
-        AI_MODEL="baidu/ernie-5.5-flash-preview",
+        AI_MODEL="baidu/ernie-5.5-flash-preview:free",
         AI_TIMEOUT_SECONDS=50,
     )
     @patch("notes.ai.providers.import_string")
@@ -246,7 +266,7 @@ class AIProviderTests(SimpleTestCase):
             "notes.ai.providers.openrouter.OpenRouterProvider"
         )
         import_string.return_value.assert_called_once_with(
-            model="baidu/ernie-5.5-flash-preview", timeout=50
+            model="baidu/ernie-5.5-flash-preview:free", timeout=50
         )
 
 
