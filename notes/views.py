@@ -21,6 +21,7 @@ from .storage import get_r2_client
 from .forms import NoteForm, TagForm
 from .models import Note, Tag, NoteAttachment
 from .utils import _str_to_bool, htmx_toast, build_attachment_key
+from .ai.constants import AI_CLIENT_LIMITS
 from .constants import (
     NOTES_PER_PAGE,
     SEARCH_NOTES_PER_PAGE,
@@ -170,7 +171,7 @@ def create_note_view(request):
 @login_required()
 @require_http_methods(["DELETE"])
 def delete_note_view(request, note_id: str):
-    note = get_object_or_404(Note, id=note_id, created_by=request.user)
+    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
     redirect_url = (
         reverse("notes:note_trash_list_page")
         if note.is_trashed
@@ -196,14 +197,16 @@ def delete_note_view(request, note_id: str):
 @login_required()
 @require_http_methods(["GET"])
 def note_detail_view(request, note_id: str):
-    # NOT IMPLEMENTED: ownership (rwequest.user == note.created.by) is not checked here so we can simply send the link and anyone can open that note
-    # this hasn't been done as it would require makign sure the star button also only appers when is_owner == true and the star button is almost on every page...
-    note: Note = get_object_or_404(Note, id=note_id, created_by=request.user)
+    note: Note = get_object_or_404(
+        Note.objects.by_user(request.user),
+        id=note_id,
+    )
     is_owner = note.created_by == request.user
 
     context = {
         "note": note,
         "is_owner": is_owner,
+        "ai_limits": AI_CLIENT_LIMITS,
     }
     return render(request, "notes/note_detail.html", context)
 
@@ -211,7 +214,10 @@ def note_detail_view(request, note_id: str):
 @login_required()
 @require_http_methods(["GET", "POST"])
 def edit_note_page_view(request, note_id: str):
-    note: Note = get_object_or_404(Note, id=note_id, created_by=request.user)
+    note: Note = get_object_or_404(
+        Note.objects.by_user(request.user),
+        id=note_id,
+    )
     tags = Tag.objects.filter(created_by=request.user)
 
     if request.method == "POST":
@@ -243,6 +249,7 @@ def edit_note_page_view(request, note_id: str):
         "note": note,
         "tags": tags,
         "form": form,
+        "ai_limits": AI_CLIENT_LIMITS,
     }
 
     return render(request, "notes/note_edit.html", context)
@@ -251,7 +258,7 @@ def edit_note_page_view(request, note_id: str):
 @login_required()
 @require_http_methods(["POST"])
 def toggle_star_view(request, note_id: str):
-    note = get_object_or_404(Note, id=note_id, created_by=request.user)
+    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
     try:
         note.is_starred = not note.is_starred
         note.save(update_fields=["is_starred", "updated_at"])
@@ -264,7 +271,7 @@ def toggle_star_view(request, note_id: str):
 
 @login_required()
 def note_trash_view(request, note_id: str):
-    note = get_object_or_404(Note, id=note_id, created_by=request.user)
+    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
 
     try:
         note.trash()
@@ -308,7 +315,9 @@ def empty_trash_view(request):
 @require_http_methods(["POST"])
 def restore_note_view(request, note_id: str):
     note = get_object_or_404(
-        Note, id=note_id, created_by=request.user, status=Note.Status.TRASH
+        Note.objects.by_user(request.user),
+        id=note_id,
+        status=Note.Status.TRASH,
     )
     try:
         note.restore()
@@ -326,7 +335,7 @@ def restore_note_view(request, note_id: str):
 @login_required()
 @require_http_methods(["GET"])
 def note_tag_search_view(request, note_id: str):
-    note = get_object_or_404(Note, id=note_id, created_by=request.user)
+    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
     query = request.GET.get("q", "").strip()
 
     existing_tag_ids = note.tags.values_list("id", flat=True)
@@ -353,7 +362,7 @@ def note_tag_search_view(request, note_id: str):
 @login_required()
 @require_http_methods(["POST"])
 def note_tag_add_view(request, note_id: str):
-    note = get_object_or_404(Note, id=note_id, created_by=request.user)
+    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
 
     tag_id = request.POST.get("tag_id", "").strip()
     tag_name = request.POST.get("tag_name", "").strip()
@@ -388,7 +397,7 @@ def note_tag_add_view(request, note_id: str):
 @login_required()
 @require_http_methods(["DELETE"])
 def note_tag_remove_view(request, note_id: str, tag_id: str):
-    note = get_object_or_404(Note, id=note_id, created_by=request.user)
+    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
     tag = get_object_or_404(Tag, id=tag_id, created_by=request.user)
 
     note.tags.remove(tag)
@@ -482,7 +491,7 @@ def tag_search_view(request):
 @login_required()
 @require_POST
 def note_attachment_presign(request, note_id: str):
-    note = get_object_or_404(Note, id=note_id, created_by=request.user)
+    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
 
     try:
         body: dict = json.loads(request.body)

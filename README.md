@@ -161,6 +161,19 @@ uv run manage.py runserver    # or `python manage.py runserver`
 
 The app will be available at [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
+### Production Web Server
+
+Run the synchronous Django application with Gunicorn's threaded workers so
+slow external AI calls occupy a thread rather than a whole worker:
+
+```bash
+uv run gunicorn core.wsgi:application --workers 4 --threads 8 --timeout 60
+```
+
+`AI_TIMEOUT_SECONDS` defaults to 50 seconds so AI requests finish before a
+typical 60-second reverse-proxy read timeout. If your proxy uses a different
+timeout, keep the application timeout lower than the proxy timeout.
+
 ### 7. Run Celery & Background Jobs (Optional for Local Dev)
 
 If you are testing background sweeps, run Celery worker and beat in separate terminal windows:

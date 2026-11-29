@@ -270,7 +270,9 @@ AWS_S3_ENDPOINT_URL = os.environ["AWS_S3_ENDPOINT_URL"]
 AWS_ATTACHMENT_UPLOAD_EXPIRY = 300  # 5 min upload window
 # AWS_S3_OBJECT_PARAMETERS = {'CacheControl': 'max-age=86400'}  # can be used for future CDN & browser caching
 
-AWS_S3_CUSTOM_DOMAIN = os.getenv("R2_PUBLIC_DOMAIN", "")  # eg pub-abc123xyz456.r2.dev or media.pageyard.app
+AWS_S3_CUSTOM_DOMAIN = os.getenv(
+    "R2_PUBLIC_DOMAIN", ""
+)  # eg pub-abc123xyz456.r2.dev or media.pageyard.app
 MEDIA_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/" if AWS_S3_CUSTOM_DOMAIN else "/media/"
 
 STORAGES = {
@@ -400,5 +402,36 @@ LOGGING = {
             "level": LOG_LEVEL,
             "propagate": False,
         },
+    },
+}
+
+# AI / LLM settings
+
+# Keep the AI_PROVIDER name in sync with notes\ai\providers\__init__.py
+AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini")
+_DEFAULT_AI_MODELS = {
+    "gemini": "gemini-3.8-flash",
+    "openrouter": "baidu/ernie-5.5-flash-preview",
+}
+AI_MODEL = os.getenv(
+    "AI_MODEL", _DEFAULT_AI_MODELS.get(AI_PROVIDER, "gemini-3.8-flash")
+)
+# Keep AI requests below Gunicorn's 60-second timeout so workers can return a response cleanly.
+AI_TIMEOUT_SECONDS = float(os.getenv("AI_TIMEOUT_SECONDS", "50"))
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+
+AI_TASKS = {
+    "summary": {
+        "reasoning_effort": os.getenv("AI_SUMMARY_REASONING", "low"),
+        "max_output_tokens": int(os.getenv("AI_SUMMARY_MAX_TOKENS", "1024")),
+    },
+    "chat": {
+        "reasoning_effort": os.getenv("AI_CHAT_REASONING", "medium"),
+        "max_output_tokens": int(os.getenv("AI_CHAT_MAX_TOKENS", "2048")),
+    },
+    "transform": {
+        "reasoning_effort": os.getenv("AI_TRANSFORM_REASONING", "low"),
+        "max_output_tokens": int(os.getenv("AI_TRANSFORM_MAX_TOKENS", "4096")),
     },
 }

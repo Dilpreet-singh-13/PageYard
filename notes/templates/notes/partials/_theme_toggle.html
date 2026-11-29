@@ -1,14 +1,16 @@
-{# Theme toggle — uses DaisyUI theme-controller (switch or swap) #}
-{# Alpine $store.theme drives the state; the hidden checkbox keeps DaisyUI in sync #}
+{# Alpine owns the selected theme; these controls only reflect and toggle its state. #}
 {% if toggle_style == "switch" %}
 <label class="flex items-center cursor-pointer m-0 p-0" aria-label="Toggle theme mode">
-    <input type="checkbox" class="toggle toggle-sm theme-controller cursor-pointer" value="slate-ink"
-        :checked="$store.theme.isDark" @change="$store.theme.toggle()" />
+    <input type="checkbox"
+           class="toggle toggle-sm cursor-pointer"
+           :checked="$store.theme.isDark"
+           @change="$store.theme.toggle()" />
 </label>
 {% else %}
 <label class="swap swap-rotate btn btn-ghost btn-circle btn-sm cursor-pointer" aria-label="Toggle theme">
-    <input type="checkbox" class="theme-controller" value="slate-ink-dusk" :checked="$store.theme.isDark"
-        @change="$store.theme.toggle()" />
+    <input type="checkbox"
+           :checked="$store.theme.isDark"
+           @change="$store.theme.toggle()" />
     {# Sun icon (shown when dark = off, i.e. light mode is active) #}
     <svg class="swap-off fill-current size-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
         <path

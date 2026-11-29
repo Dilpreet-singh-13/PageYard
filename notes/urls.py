@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import views
+from .ai import views as ai_views
 
 app_name = "notes"
 urlpatterns = [
@@ -18,6 +19,9 @@ urlpatterns = [
     path('pages/<str:note_id>/tags/add/', views.note_tag_add_view, name='note_tag_add_page'),
     path('pages/<str:note_id>/tags/<str:tag_id>/remove/', views.note_tag_remove_view, name='note_tag_remove_page'),
     path('pages/<str:note_id>/edit/', views.edit_note_page_view, name='note_edit_page'),
+    path('pages/<uuid:note_id>/ai/summarize/', ai_views.note_ai_summarize_view, name='note_ai_summarize'),
+    path('pages/<uuid:note_id>/ai/ask/', ai_views.note_ai_ask_view, name='note_ai_ask'),
+    path('pages/<uuid:note_id>/ai/transform/', ai_views.note_ai_transform_view, name='note_ai_transform'),
     path('pages/<str:note_id>/trash/', views.note_trash_view, name="trash_note_page"),
     path('pages/<str:note_id>/restore/', views.restore_note_view, name="restore_note_page"),
     path('pages/<str:note_id>/delete/', views.delete_note_view, name='note_delete_page'),

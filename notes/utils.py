@@ -69,5 +69,5 @@ def _r2_object_exists(key: str) -> bool:
 
 # Unused right now
 # def escape_markdown_text(text: str) -> str:
-#     """Escape characters that would break m arkdown image alt-text syntax."""
+#     """Escape characters that would break markdown image alt-text syntax."""
 #     return text.replace("[", "\\[").replace("]", "\\]")

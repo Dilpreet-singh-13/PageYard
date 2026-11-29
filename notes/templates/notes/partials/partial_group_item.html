@@ -40,7 +40,7 @@
    <form hx-post="{% url 'notes:group_edit_page' group.id %}"
           hx-target="#group-{{ group.id }}"
           hx-swap="outerHTML"
-         @htmx:after-request="editing = false; if($event.detail.successful) $store.group_ui.stop_edit();"
+         @htmx:after-request="if($event.detail.successful) { editing = false; $store.group_ui.stop_edit(); }"
           class="flex items-center gap-2">
      {% csrf_token %}
 

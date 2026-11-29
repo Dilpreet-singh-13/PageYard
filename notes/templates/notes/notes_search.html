@@ -53,7 +53,7 @@
                name="q"
                value="{{ request.GET.q|default:'' }}"
                placeholder="Search by note title or content..."
-               class="input input-sm h-11 w-full rounded-xl pl-10 pr-10 bg-base-200/50 border border-base-300/50 text-sm placeholder:text-base-content/40 focus:bg-base-100 focus:border-primary focus:outline-hidden transition-all" />
+               class="input input-sm h-11 w-full rounded-xl pl-10 pr-10 bg-base-200/50 border border-base-300/50 text-base sm:text-sm placeholder:text-base-content/40 focus:bg-base-100 focus:border-primary focus:outline-hidden transition-all" />
         <span id="search-spinner" class="htmx-indicator loading loading-spinner loading-xs text-primary absolute right-3.5"></span>
       </div>
 
@@ -91,7 +91,7 @@
         {# Tag Select #}
         <div class="flex flex-col gap-1">
           <label class="text-[10px] font-bold text-base-content/50 uppercase tracking-wider">Tag</label>
-          <select name="tag" class="select select-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-xs font-medium text-base-content/80 focus:border-primary focus:outline-hidden">
+          <select name="tag" class="select select-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-base sm:text-xs font-medium text-base-content/80 focus:border-primary focus:outline-hidden">
             <option value="">All Tags</option>
             {% for tag in user_tags %}
               <option value="{{ tag.id }}" {% if request.GET.tag == tag.id|stringformat:"s" %}selected{% endif %}>{{ tag.name }}</option>
@@ -105,7 +105,7 @@
           <input type="date"
                  name="start_date"
                  value="{{ request.GET.start_date|default:'' }}"
-                 class="input input-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-xs text-base-content/80 focus:border-primary focus:outline-hidden" />
+                 class="input input-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-base sm:text-xs text-base-content/80 focus:border-primary focus:outline-hidden" />
         </div>
 
         {# Updated Before #}
@@ -114,7 +114,7 @@
           <input type="date"
                  name="end_date"
                  value="{{ request.GET.end_date|default:'' }}"
-                 class="input input-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-xs text-base-content/80 focus:border-primary focus:outline-hidden" />
+                 class="input input-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-base sm:text-xs text-base-content/80 focus:border-primary focus:outline-hidden" />
         </div>
 
         {# Starred Toggle #}

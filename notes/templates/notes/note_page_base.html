@@ -1,0 +1,55 @@
+{% extends 'notes/dashboard_base.html' %}
+{% load static %}
+
+{% block head %}
+  <!-- Shared Markdown prose & syntax highlighting (used by note view and AI chat/summary drawer) -->
+  <link rel="stylesheet" href="{% static 'css/pygments.css' %}" />
+  <link rel="stylesheet" href="{% static 'css/prose.css' %}" />
+{% endblock head %}
+
+{% block main %}
+{% block before_note_container %}{% endblock before_note_container %}
+
+{# Shared outer container for both note view (note_detail.html) and edit (note_edit.html) modes so widths, breadcrumbs, and card shell always stay in sync. #}
+<div class="max-w-5xl mx-auto w-full flex flex-col gap-4">
+
+  {# Breadcrumbs / Top Actions #}
+  <div class="flex items-center justify-between px-1">
+    <nav class="breadcrumbs text-xs text-base-content/50 py-0" aria-label="Breadcrumb">
+      <ul>
+        <li><a href="{% url 'notes:dashboard' %}" class="hover:text-primary transition-colors">Home</a></li>
+        <li><a href="{% url 'notes:all_notes_view' %}" class="hover:text-primary transition-colors">All Pages</a></li>
+        {% block breadcrumb_current %}
+          <li class="text-base-content/80 font-medium truncate max-w-[200px]">{{ note.title|default:"Untitled" }}</li>
+        {% endblock breadcrumb_current %}
+      </ul>
+    </nav>
+
+    {% block note_top_actions %}{% endblock note_top_actions %}
+  </div>
+
+  {# Document Canvas #}
+  <article class="bg-base-100 rounded-2xl border border-base-200/90 shadow-2xs overflow-hidden flex flex-col {% block note_article_class %}{% endblock note_article_class %}">
+    {% block note_banner %}{% endblock note_banner %}
+
+    {# Document Header #}
+    <header class="p-6 sm:p-8 pb-5 border-b border-base-200/80 bg-base-100 flex flex-col gap-4">
+      {% block note_header %}{% endblock note_header %}
+    </header>
+
+    {% block note_body %}{% endblock note_body %}
+  </article>
+
+</div>
+
+{% if not note.is_trashed %}
+  {% include 'notes/partials/note_ai_assistant.html' %}
+{% endif %}
+{% endblock main %}
+
+{% block scripts %}
+  {{ block.super }}
+  {% if not note.is_trashed %}
+    <script src="{% static 'js/note-ai.js' %}"></script>
+  {% endif %}
+{% endblock scripts %}

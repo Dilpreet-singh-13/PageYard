@@ -1,20 +1,11 @@
 @import "tailwindcss";
 
 @plugin "@tailwindcss/typography";
-@plugin "daisyui";
 
-/* ═══════════════════════════════════════════════════════════════════════
-   THEME SELECTOR — Change the two names here to swap theme pairs.
-   Available pairs:
-     pageyard / pageyard-dusk           (Original — forest green + amber)
-     sandstone / sandstone-dusk         (Theme 1 — warm desert teal)
-     slate-ink / slate-ink-dusk         (Theme 2 — monochrome writing tool)
-     moss / moss-dusk                   (Theme 3 — refined sage + rose)
-     nightfall / nightfall-dusk         (Theme 4 — copper + navy)
-   Keep names in sync with _theme_toggle.html `value` attr.
-   ═══════════════════════════════════════════════════════════════════════ */
+/* Edit data-theme-light and data-theme-dark in notes/templates/notes/base.html
+   to activate one of the light/dark pairs defined below. */
 @plugin "daisyui" {
-  themes: slate-ink --default, slate-ink-dusk --prefersdark;
+  themes: false;
 }
 
 @theme {
@@ -263,7 +254,7 @@
 
 @plugin "daisyui/theme" {
   name: "moss";
-  default: true;
+  default: false;
   prefersdark: false;
   color-scheme: light;
   --color-base-100: oklch(98.5% 0.004 100);
@@ -299,7 +290,7 @@
 @plugin "daisyui/theme" {
   name: "moss-dusk";
   default: false;
-  prefersdark: true;
+  prefersdark: false;
   color-scheme: dark;
   --color-base-100: oklch(14% 0.008 160);
   --color-base-200: oklch(11% 0.006 160);
