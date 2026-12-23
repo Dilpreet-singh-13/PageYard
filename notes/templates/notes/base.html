@@ -1,43 +1,18 @@
 {% load django_htmx %}
-{% load static %}
 <!doctype html>
-{# Change this pair to use another light/dark theme defined in input.css. #}
-<html lang="en"
-      class="scroll-smooth"
-      data-theme-light="moss"
-      data-theme-dark="moss-dusk"
-      x-data
-      x-bind:data-theme="$store.theme.current">
+<html lang="en" class="motion-safe:scroll-smooth" data-theme="{{ theme_light }}" x-data>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta http-equiv="X-UA-Compatible" content="ie=edge">
 
-    {# Blocking, non-deferred — runs before first paint so there's no flash of #}
-    {# the wrong theme while waiting for Alpine to load and hydrate. #}
-    <script>
-        (function () {
-            const root = document.documentElement;
-            const lightTheme = root.dataset.themeLight;
-            const darkTheme = root.dataset.themeDark;
-            const storedTheme = localStorage.getItem('pageyard-theme');
-            const isStoredThemeValid = storedTheme === lightTheme || storedTheme === darkTheme;
-            const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-            let theme = storedTheme;
-            if (!isStoredThemeValid) theme = prefersDark ? darkTheme : lightTheme;
-            root.dataset.theme = theme;
-        })();
-    </script>
+    {% include 'notes/partials/_theme_init.html' %}
 
     <title>{% block title %}PageYard | Your Personal Knowledge Space{% endblock title %}</title>
     {% block meta %}
     <meta name="description" content="PageYard — the modern, distraction-free knowledge base. Create pages, tag subjects, and build a second brain.">
     {% endblock meta %}
-    <link rel="stylesheet" href="{% static 'css/fonts.css' %}">
-    <link rel="stylesheet" href="{% static 'css/main.css' %}">
-
-    <script defer src="{% static 'js/app.js' %}"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.5/dist/cdn.min.js"></script>
+    {% include 'notes/partials/_ui_assets.html' %}
     {% htmx_script %}
 
     {% block head %}
@@ -48,7 +23,7 @@
 {# Unified toast container #}
 {# Listens for both Alpine-hydrated Django messages AND HTMX show-toast events #}
 <div x-data="toastManager" @show-toast.window="add($event.detail)"
-    class="toast toast-top toast-center z-[100] mt-4">
+    aria-live="polite" aria-atomic="false" class="toast toast-top toast-center z-[100] mt-4">
 
     <template x-for="t in toasts" :key="t.id">
         <div x-transition.duration.300ms
@@ -73,7 +48,6 @@
 </div>
 
 {# Django messages as hidden JSON for Alpine to hydrate on page load #}
-{# we can't have whitespaces in the json, hence the code can't be beautified #}
 {% if messages %}
 <script id="django-messages-json" type="application/json">
 [

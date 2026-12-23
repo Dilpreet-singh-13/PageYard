@@ -7,7 +7,7 @@
     @tag-deleted.window="tagCount = Math.max(0, tagCount - 1)">
 
     {# ── Header ──────────────────────────────────────────────── #}
-    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
             <h1 class="font-display text-2xl sm:text-3xl font-bold tracking-tight text-base-content">
                 Manage Tags
@@ -46,10 +46,10 @@
                         <path d="m21 21-4.3-4.3"></path>
                     </svg>
                 </div>
-                <input type="search" placeholder="Filter tags..." name="q" hx-get="{% url 'notes:tag_search_page' %}"
+                <input type="search" aria-label="Filter tags" placeholder="Filter tags…" hx-sync="this:replace" name="q" hx-get="{% url 'notes:tag_search_page' %}"
                     hx-trigger="input changed delay:350ms, keyup[key=='Enter']" hx-target="#tag-list"
                     hx-swap="innerHTML" hx-indicator="#tag-search-spinner"
-                    class="input input-sm w-full pl-9 pr-8 bg-base-200/50 border-base-200/80 rounded-lg text-base sm:text-xs placeholder:text-base-content/40 focus:bg-base-100 focus:border-primary/50 focus:outline-hidden transition-all" />
+                    class="input input-sm w-full pl-9 pr-8 bg-base-200/50 border-base-200/80 rounded-lg text-base sm:text-xs placeholder:text-base-content/40 focus:bg-base-100 focus:border-primary/50 focus:outline-hidden transition-colors" />
                 <span id="tag-search-spinner"
                     class="htmx-indicator absolute right-3 top-1/2 -translate-y-1/2 loading loading-spinner loading-xs text-primary"></span>
             </div>
@@ -62,8 +62,8 @@
                 {% csrf_token %}
                 <label for="new-tag-name" class="sr-only">New Tag Name</label>
                 <input id="new-tag-name" type="text" name="name" required
-                    placeholder="New tag name (e.g. Work, Ideas)..."
-                    class="input input-sm bg-base-100 border-base-300/80 rounded-lg text-base sm:text-xs placeholder:text-base-content/40 focus:border-primary focus:outline-hidden transition-all"
+                    maxlength="128" placeholder="New tag name"
+                    class="input input-sm bg-base-100 border-base-300/80 rounded-lg text-base sm:text-xs placeholder:text-base-content/40 focus:border-primary focus:outline-hidden transition-colors"
                     :class="tagCount > 0 ? 'w-full sm:w-64' : 'flex-1'" />
                 <button type="submit" :disabled="!!$store.tag_ui.editTagId"
                     :class="$store.tag_ui.editTagId ? 'opacity-50 pointer-events-none' : ''"

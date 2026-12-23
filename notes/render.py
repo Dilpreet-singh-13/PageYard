@@ -16,6 +16,7 @@ NH3_ALLOWED_ATTRIBUTES = {
 NH3_URL_SCHEMES = {"http", "https", "mailto"}
 
 MARKDOWN_EXTENSIONS = [
+    "toc",
     "tables",
     "sane_lists",
     "footnotes",

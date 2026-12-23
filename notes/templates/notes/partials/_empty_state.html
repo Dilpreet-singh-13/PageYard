@@ -10,7 +10,9 @@
     {% if description %}
         <p class="text-xs text-base-content/60 mt-1 max-w-sm">{{ description }}</p>
     {% endif %}
-    {% if cta_url and cta_text %}
+    {% if cta_form and cta_text %}
+        <button type="submit" form="{{ cta_form }}" class="btn btn-primary btn-sm mt-4">{{ cta_text }}</button>
+    {% elif cta_url and cta_text %}
         <a href="{{ cta_url }}"
            class="btn btn-sm rounded-lg text-xs font-medium mt-4 {% if cta_style == 'ghost' %}btn-ghost text-base-content/70 hover:text-base-content border border-base-200/80{% else %}btn-primary text-primary-content shadow-xs border-0{% endif %}">
             {{ cta_text }}

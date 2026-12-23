@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 import os
 import sys
+from operator import attrgetter
 from pathlib import Path
 
 import dj_database_url
@@ -94,7 +95,9 @@ MIDDLEWARE = [
 AUTH_USER_MODEL = "accounts.CustomUser"
 
 # django-allauth settings
-ALLAUTH_UI_THEME = "lemonade"  # default UI theme for allauth, can refer to DaisyUI for more details & themes
+# Choose a base name from input.css. Its dark counterpart ends in "-dusk".
+PAGEYARD_THEME = "moss"
+ALLAUTH_UI_THEME = PAGEYARD_THEME
 ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
 ACCOUNT_LOGIN_METHODS = {"email"}
@@ -118,8 +121,9 @@ ACCOUNT_EMAIL_SUBJECT_PREFIX = "[PageYard] "
 ACCOUNT_LOGIN_ON_EMAIL_CONFIRMATION = True
 ACCOUNT_LOGIN_ON_PASSWORD_RESET = True
 ACCOUNT_PASSWORD_CHANGE_REDIRECT_URL = "/accounts/profile/"
-ACCOUNT_USER_DISPLAY = lambda user: user.email
-# socail login by django-allauth
+ACCOUNT_USER_DISPLAY = attrgetter("email")
+
+# Social login through django-allauth
 SOCIALACCOUNT_PROVIDERS = {
     "google": {
         "APPS": [
@@ -152,6 +156,7 @@ TEMPLATES = [
         "OPTIONS": {
             "context_processors": [
                 "django.template.context_processors.request",
+                "notes.context_processors.interface",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
             ],
@@ -170,6 +175,10 @@ DATABASES = {
         conn_health_checks=True,
     ),
 }
+if DATABASES["default"].get("ENGINE") != "django.db.backends.postgresql":
+    raise ImproperlyConfigured(
+        "PostgreSQL is required (set DATABASE_URL to a postgres://... URL)."
+    )
 
 # Redis is required in production because multiple Gunicorn workers do not share Django's
 # default LocMemCache. Without a shared cache backend, features like ACCOUNT_RATE_LIMITS
@@ -434,4 +443,39 @@ AI_TASKS = {
         "reasoning_effort": os.getenv("AI_TRANSFORM_REASONING", "low"),
         "max_output_tokens": int(os.getenv("AI_TRANSFORM_MAX_TOKENS", "4096")),
     },
+    "rag_chat": {
+        "reasoning_effort": os.getenv("AI_RAG_CHAT_REASONING", "medium"),
+        "max_output_tokens": int(os.getenv("AI_RAG_CHAT_MAX_TOKENS", "2048")),
+    },
+    "query_rewrite": {
+        "reasoning_effort": os.getenv("AI_QUERY_REWRITE_REASONING", "low"),
+        "max_output_tokens": int(os.getenv("AI_QUERY_REWRITE_MAX_TOKENS", "128")),
+    },
 }
+
+# Embedding / RAG settings
+RAG_ENABLED = os.getenv("RAG_ENABLED", "false").lower() in {"true", "1", "yes"}
+RAG_TIMEOUT_SECONDS = int(os.getenv("RAG_TIMEOUT_SECONDS", "90"))
+if not 1 <= RAG_TIMEOUT_SECONDS <= 120:
+    raise ImproperlyConfigured("RAG_TIMEOUT_SECONDS must be between 1 and 120.")
+EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "gemini")
+_DEFAULT_EMBEDDING_MODELS = {
+    "openrouter": "nvidia/nemotron-3.5-embed-8b:free",
+    "gemini": "gemini-embedding-2",
+    "openai_compatible": "openai/text-embedding-3-small",
+}
+EMBEDDING_MODEL = os.getenv(
+    "EMBEDDING_MODEL",
+    _DEFAULT_EMBEDDING_MODELS.get(
+        EMBEDDING_PROVIDER, ""
+    ),
+)
+EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS", "768"))
+if EMBEDDING_DIMENSIONS != 768:
+    raise ImproperlyConfigured("Changing the 768-dimensional index requires a migration and reindex.")
+EMBEDDING_API_KEY = os.getenv("EMBEDDING_API_KEY", "")
+EMBEDDING_BASE_URL = os.getenv("EMBEDDING_BASE_URL", "")
+EMBEDDING_TIMEOUT_SECONDS = float(os.getenv("EMBEDDING_TIMEOUT_SECONDS", "15"))
+EMBEDDING_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE", "16"))
+if EMBEDDING_BATCH_SIZE <= 0:
+    raise ImproperlyConfigured("EMBEDDING_BATCH_SIZE must be a positive integer.")

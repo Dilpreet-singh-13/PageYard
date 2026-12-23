@@ -35,6 +35,8 @@ document.addEventListener("keydown", (event) => {
         !event.altKey
     ) {
         event.preventDefault();
-        window.location.href = shortcutsDialog.dataset.newNoteUrl;
+        if (!event.repeat && !document.querySelector("dialog[open]")) {
+            document.getElementById("new-page")?.requestSubmit();
+        }
     }
 });

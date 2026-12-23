@@ -1,6 +1,6 @@
 {# Mobile bottom dock — only visible on small screens (md:hidden) #}
 {# Uses DaisyUI dock component. Requires `current_url` in template context (set by {% with %} in dashboard_base). #}
-<div class="dock dock-sm md:hidden z-40 bg-base-100/95 backdrop-blur-md border-t border-base-200/80 shadow-lg">
+<nav aria-label="Mobile navigation" class="dock dock-sm md:hidden z-40 bg-base-100/95 backdrop-blur-md border-t border-base-200/80 shadow-lg">
     <a href="{% url 'notes:dashboard' %}" class="{% if current_url == 'dashboard' %}dock-active{% endif %}">
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5">
             <path stroke-linecap="round" stroke-linejoin="round" d="m2.25 12 8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25" />
@@ -15,12 +15,12 @@
         <span class="dock-label">Search</span>
     </a>
 
-    <a href="{% url 'notes:new_note_page' %}" class="{% if current_url == 'new_note_page' %}dock-active{% endif %}">
+    <button type="submit" form="new-page" aria-label="New page">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-6 text-primary">
             <path fill-rule="evenodd" d="M12 3.75a.75.75 0 0 1 .75.75v6.75h6.75a.75.75 0 0 1 0 1.5h-6.75v6.75a.75.75 0 0 1-1.5 0v-6.75H4.5a.75.75 0 0 1 0-1.5h6.75V4.5a.75.75 0 0 1 .75-.75Z" clip-rule="evenodd" />
         </svg>
         <span class="dock-label">New</span>
-    </a>
+    </button>
 
     <a href="{% url 'notes:tag_list_page' %}" class="{% if current_url == 'tag_list_page' %}dock-active{% endif %}">
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5">
@@ -36,4 +36,4 @@
         </svg>
         <span class="dock-label">Profile</span>
     </a>
-</div>
+</nav>

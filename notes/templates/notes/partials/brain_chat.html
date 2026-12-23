@@ -1,0 +1,124 @@
+{% load static %}
+<script src="{% static 'js/brain-chat.js' %}"></script>
+<section x-data="brainChat" data-id="{{ thread_id|default:'' }}" data-home="{% url 'notes:chat' %}"
+         data-history="{% url 'notes:chat_history' %}" data-options="{% url 'notes:chat_options' %}"
+         data-ask="{% url 'notes:chat_ask' %}" data-drawer="{{ compact|yesno:'yes,no,no' }}"
+         data-status="{% url 'notes:chat_status' '00000000-0000-0000-0000-000000000000' %}"
+         data-delete="{% url 'notes:chat_delete' '00000000-0000-0000-0000-000000000000' %}"
+         @chat-open.window="if (drawer) load(id)" @keydown.escape="panel = ''"
+         class="relative flex h-full min-w-0 text-base-content bg-base-100 overflow-hidden" aria-label="Ask your notes">
+    <aside class="absolute inset-y-0 left-0 z-10 w-64 border-r border-base-300 bg-base-200 p-4 flex-col gap-4 {% if not compact %}lg:static lg:flex{% endif %}"
+           :class="panel === 'history' ? 'flex' : 'hidden'">
+        <div class="flex justify-between items-center">
+            <a href="{% url 'notes:dashboard' %}" class="font-display text-xl">Page<span class="text-primary">Yard</span></a>
+            <button class="btn btn-ghost btn-xs {% if not compact %}lg:hidden{% endif %}" @click="panel = ''">Close</button>
+        </div>
+        <button class="btn btn-primary btn-sm" @click="start()">+ New chat</button>
+        <h2 class="text-xs font-semibold text-base-content/60">Recent chats</h2>
+        <div class="min-h-0 overflow-y-auto space-y-1">
+            <template x-for="item in threads" :key="item.id">
+                <button @click="load(item.id)" :class="id === item.id && 'bg-base-100 text-primary font-semibold'"
+                        class="block w-full truncate text-left text-sm px-3 py-2 rounded-field hover:bg-base-100"
+                        x-text="item.title"></button>
+            </template>
+            <button class="btn btn-sm btn-ghost" x-show="moreThreads" @click="olderThreads()">Older chats</button>
+            <p x-show="!threads.length" class="text-sm opacity-70">Your first question starts a saved chat.</p>
+        </div>
+    </aside>
+    <div class="flex flex-col flex-1 min-w-0">
+        <header class="flex flex-wrap items-center gap-1 px-3 py-3 border-b border-base-200">
+            <button class="btn btn-sm btn-ghost {% if not compact %}lg:hidden{% endif %}" @click="panel = 'history'">History</button>
+            <h1 class="font-display truncate text-lg order-first basis-full sm:order-none sm:basis-0 sm:flex-1 min-w-0" x-text="threads.find(t => t.id === id)?.title || 'Ask your notes'"></h1>
+            <button class="btn btn-sm btn-ghost {% if not compact %}lg:hidden{% endif %}" @click="start()">+ New</button>
+            <button x-show="id" class="btn btn-sm btn-ghost text-error" @click="remove()">Delete</button>
+            {% if compact %}
+            <a class="btn btn-sm btn-ghost" :href="threadUrl()" aria-label="Open full chat">Full ↗</a>
+            <button class="btn btn-sm btn-square btn-ghost" aria-label="Close chat" @click="$el.closest('dialog').close()">✕</button>
+            {% else %}
+            <a class="btn btn-sm btn-ghost" href="{% url 'notes:dashboard' %}">Pages</a>
+            {% endif %}
+        </header>
+        <div class="flex-1 min-h-0 overflow-y-auto px-4" role="log" aria-label="Conversation" x-ref="log">
+            <div class="max-w-3xl mx-auto flex flex-col justify-center min-h-full py-6 gap-5">
+                <div x-show="!messages.length && !loading" class="max-w-lg mx-auto">
+                    <svg class="size-14 text-primary mb-5" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M17 9 5 14l12 41 13-4M45 9l13 5-9 32-5-2" fill="currentColor" opacity=".16"/>
+                        <path d="M18 5h26v39L31 56H18zM31 56V43h13M24 16h14m-14 7h14m-14 7h9" stroke-linejoin="round"/>
+                    </svg>
+                    <h2 class="font-display text-3xl tracking-tight mb-3">What would you like to find?</h2>
+                    <p class="text-sm leading-relaxed text-base-content/70">Ask across your saved pages, or choose a few to compare. Follow the numbered sources back to your writing.</p>
+                    <button class="text-left mt-5 text-primary text-sm font-semibold hover:underline" @click="question = 'What open questions have I left in my notes?'; $refs.question.focus()">What open questions have I left in my notes? ↗</button>
+                </div>
+                <button x-show="moreMessages" class="btn btn-sm btn-ghost self-center" @click="olderMessages()">Earlier messages</button>
+                <template x-for="(message, index) in messages" :key="message.id">
+                    <article class="min-w-0">
+                        <template x-if="message.role === 'user'">
+                            <div class="chat chat-end"><div class="chat-bubble chat-bubble-primary whitespace-pre-wrap wrap-anywhere" x-text="message.content"></div></div>
+                        </template>
+                        <template x-if="message.role === 'assistant'">
+                            <div class="space-y-3">
+                                <template x-if="message.status === 'complete'"><div class="prose prose-sm max-w-none text-base-content wrap-anywhere overflow-x-auto" x-html="message.content"></div></template>
+                                <div x-show="active(message)" role="status" class="text-sm text-primary flex items-center gap-2">
+                                    <span class="loading loading-dots loading-sm"></span>
+                                    <span x-text="message.status === 'queued' ? 'Waiting for a worker…' : 'Reading your notes and writing an answer…'"></span>
+                                </div>
+                                <div x-show="message.status === 'failed'" class="text-sm">
+                                    Couldn’t finish this answer.
+                                    <button class="btn btn-sm btn-ghost text-primary" :disabled="busy || !index" @click="question = messages[index-1].content; send()">Retry</button>
+                                </div>
+                                <p x-show="message.notice" class="text-sm text-base-content/70" x-text="message.notice"></p>
+                                <div class="flex flex-wrap gap-2">
+                                    <template x-for="source in message.citations" :key="source.number">
+                                        <a :href="source.url" class="max-w-full truncate rounded-field px-2 py-1 bg-primary/10 text-primary text-xs font-medium hover:underline"
+                                           x-text="'[' + source.number + '] ' + source.title"></a>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+                    </article>
+                </template>
+            </div>
+        </div>
+        <div class="w-full max-w-3xl mx-auto px-3 pb-4 pt-2 relative">
+            <p role="alert" class="text-error text-sm mb-2" x-show="error"><span x-text="error"></span>
+                <button class="underline" @click="load(id)">Refresh</button>
+            </p>
+            <div x-show="panel === 'sources'" style="display:none" class="absolute inset-x-3 bottom-full bg-base-100 shadow-lg p-4 rounded-box border border-base-300 max-h-[48svh] overflow-auto">
+                <div class="flex gap-2 mb-3">
+                    <input x-ref="search" type="search" x-model="search" @input.debounce.300ms="options()" placeholder="Find a page or tag" aria-label="Find a page or tag" class="input input-sm w-full">
+                    <button class="btn btn-sm btn-primary" @click="panel = ''; $refs.question.focus()">Done</button>
+                </div>
+                <label class="flex gap-2 items-center text-sm mb-3"><input type="checkbox" class="checkbox checkbox-sm checkbox-primary" x-model="starred">Starred only</label>
+                <template x-for="group in ['notes', 'tags']">
+                    <div class="mb-3">
+                        <h3 class="text-xs font-semibold mb-1" x-text="group === 'notes' ? 'Pages' : 'Any selected tag'"></h3>
+                        <template x-for="option in choices[group]" :key="option.id">
+                            <label class="flex gap-2 items-center py-1 text-sm">
+                                <input class="checkbox checkbox-xs checkbox-primary" type="checkbox" :value="option.id" x-model="selected[group]">
+                                <span class="truncate" x-text="option.title || option.name"></span>
+                            </label>
+                        </template>
+                        <p class="text-xs opacity-70" x-show="!choices[group].length">No matches</p>
+                    </div>
+                </template>
+                <button class="btn btn-sm btn-ghost" @click="resetScope()">Clear filters</button>
+            </div>
+            <p class="text-xs mb-2 truncate" x-show="!id && selectedLabels" x-text="selectedLabels"></p>
+            <form class="border border-base-300 rounded-box p-2 shadow-sm focus-within:border-primary" @submit.prevent="send()">
+                {% csrf_token %}
+                <textarea x-ref="question" maxlength="2000" rows="2" x-model="question" aria-label="Question" placeholder="Ask your notes…"
+                          @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); send() }"
+                          class="textarea textarea-ghost text-base w-full resize-none focus:outline-none"></textarea>
+                <div class="flex items-center gap-2">
+                    <button type="button" class="btn btn-ghost btn-sm truncate max-w-[70%] text-primary" @click="pick()" x-text="summary"></button>
+                    <button type="submit" class="btn btn-primary btn-sm ml-auto" :disabled="busy || loading || !question.trim()">Ask ↑</button>
+                </div>
+            </form>
+            <p class="text-xs mt-2 text-base-content/65 leading-relaxed">
+                <span x-show="incomplete">Some pages aren’t indexed yet. </span>
+                AI providers process saved pages in the background and receive questions and relevant context.
+                Chats can retain quotes until deleted. <a href="{% url 'notes:privacy_policy_page' %}" class="underline">Privacy</a>
+            </p>
+        </div>
+    </div>
+</section>

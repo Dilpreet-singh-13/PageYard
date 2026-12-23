@@ -1,6 +1,14 @@
 from django.contrib import admin
 
-from .models import Note, Tag, NoteAttachment
+from .models import (
+    ChatMessage,
+    ChatSession,
+    Note,
+    NoteAttachment,
+    NoteChunk,
+    NoteIndexState,
+    Tag,
+)
 
 
 @admin.register(Note)
@@ -25,3 +33,39 @@ class NoteAttachmentAdmin(admin.ModelAdmin):
 
 
 admin.site.register(Tag)
+
+
+@admin.register(NoteIndexState)
+class NoteIndexStateAdmin(admin.ModelAdmin):
+    list_display = (
+        "note",
+        "status",
+        "embedding_provider",
+        "embedding_model",
+        "indexed_at",
+    )
+    list_filter = ("status", "embedding_provider")
+    search_fields = ("note__title", "embedding_model")
+    readonly_fields = ("id", "content_hash", "indexed_at", "updated_at")
+
+
+@admin.register(NoteChunk)
+class NoteChunkAdmin(admin.ModelAdmin):
+    list_display = ("note", "chunk_index", "heading_path", "char_count", "created_at")
+    search_fields = ("note__title", "heading_path", "content")
+    readonly_fields = ("id", "created_at")
+
+
+@admin.register(ChatSession)
+class ChatSessionAdmin(admin.ModelAdmin):
+    list_display = ("title", "user", "updated_at", "created_at")
+    search_fields = ("title", "user__email")
+    readonly_fields = ("id", "created_at", "updated_at")
+
+
+@admin.register(ChatMessage)
+class ChatMessageAdmin(admin.ModelAdmin):
+    list_display = ("session", "role", "created_at")
+    list_filter = ("role",)
+    search_fields = ("session__title", "content")
+    readonly_fields = ("id", "created_at")

@@ -8,7 +8,7 @@
         <path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6Z" />
       </svg>
     </div>
-    <h3 class="font-display text-base font-semibold text-base-content">No tags yet</h3>
-    <p class="text-xs text-base-content/60 mt-1 max-w-xs">Create a tag above to start organizing your pages by topic.</p>
+    <h3 class="font-display text-base font-semibold text-base-content">{% if query %}No matching tags{% else %}No tags yet{% endif %}</h3>
+    <p class="text-xs text-base-content/60 mt-1 max-w-xs">{% if query %}Try a different name or clear the filter.{% else %}Create a tag above to organize your pages.{% endif %}</p>
   </li>
 {% endfor %}

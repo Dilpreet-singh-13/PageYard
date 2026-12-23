@@ -1,6 +1,4 @@
-{# Reusable stat card partial #}
-{# Context: stat_value (required), stat_label (required), stat_color (optional, e.g. "text-primary") #}
-<div class="stat place-items-center">
-    <div class="stat-value {{ stat_color|default:'text-base-content' }}">{{ stat_value|default:"0" }}</div>
-    <div class="stat-title text-xs font-bold uppercase tracking-wider mt-1">{{ stat_label }}</div>
-</div>
+<a href="{{ url }}" class="flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-3 px-2 py-3 sm:py-5 hover:bg-primary/5 hover:text-primary first:rounded-l-box last:rounded-r-box">
+    <span class="text-xl sm:text-2xl font-display font-semibold tabular-nums">{{ stat_value|default:"0" }}</span>
+    <span class="text-sm font-semibold text-base-content/75">{{ stat_label }}</span>
+</a>

@@ -7,7 +7,7 @@
 <div class="max-w-4xl mx-auto w-full flex flex-col gap-6">
 
     {# ── Breadcrumbs ──────────────────────────────────────────── #}
-    <nav class="breadcrumbs text-xs text-base-content/50 py-0 px-1" aria-label="Breadcrumb">
+    <nav class="breadcrumbs text-xs text-base-content/70 py-0 px-1" aria-label="Breadcrumb">
         <ul>
             <li><a href="{% url 'notes:dashboard' %}" class="hover:text-primary transition-colors">Home</a></li>
             <li class="text-base-content/80 font-medium">Settings & Profile</li>
@@ -16,23 +16,17 @@
 
     {# ── User Hero Card ──────────────────────────────────────── #}
     <div class="bg-base-100 rounded-2xl border border-base-200/90 shadow-2xs p-6 sm:p-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
-        <div class="flex items-center gap-4 sm:gap-5 min-w-0">
-            <div class="size-16 sm:size-18 rounded-2xl bg-primary/10 text-primary flex items-center justify-center font-display font-bold text-2xl sm:text-3xl ring-2 ring-primary/20 shrink-0 shadow-2xs">
-                {% if user.email %}{{ user.email|slice:":1"|upper }}{% elif user.username %}{{ user.username|slice:":1"|upper }}{% else %}U{% endif %}
+        <div class="flex items-center gap-4 w-full sm:flex-1 min-w-0">
+            <div aria-hidden="true" class="size-12 sm:size-16 rounded-box bg-primary/10 text-primary flex items-center justify-center font-display font-semibold text-2xl shrink-0">
+                {{ user.first_name|default:user.email|first|upper }}
             </div>
-            <div class="flex flex-col min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                    <h1 class="font-display text-xl sm:text-2xl font-bold tracking-tight text-base-content truncate">
-                        {% user_display user %}
-                    </h1>
-                    <span class="badge badge-primary badge-sm font-semibold rounded-md">Personal Space</span>
-                </div>
-                <p class="text-xs sm:text-sm text-base-content/55 mt-1 truncate">
-                    {{ user.email|default:"No email attached" }} · Member since {{ user.date_joined|date:"F Y" }}
-                </p>
+            <div class="min-w-0">
+                <h1 class="font-display text-xl sm:text-2xl font-semibold tracking-tight wrap-anywhere">
+                    {{ user.get_full_name|default:"Your profile" }}
+                </h1>
+                <p class="text-sm text-base-content/75 mt-1 wrap-anywhere">{{ user.email }}</p>
             </div>
         </div>
-
         <form method="post" action="{% url 'account_logout' %}">
             {% csrf_token %}
             <button type="submit" class="btn btn-ghost btn-sm text-xs font-semibold text-error hover:bg-error/10 rounded-lg gap-1.5 transition-colors">
@@ -45,52 +39,12 @@
     </div>
 
     {# ── Quick Metrics ────────────────────────────────────────── #}
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-        {# Total Notes #}
-        <a href="{% url 'notes:all_notes_view' %}"
-           class="group flex items-center justify-between p-4 bg-base-100 rounded-xl border border-base-200/90 shadow-2xs hover:border-primary/40 hover:shadow-xs transition-all">
-            <div class="flex items-center gap-3.5">
-                <div class="size-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-5">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />
-                    </svg>
-                </div>
-                <div>
-                    <span class="text-xs font-medium text-base-content/60 block">Total Pages Created</span>
-                    <span class="font-display text-xl font-bold text-base-content leading-tight">{{ note_count|default:"0" }}</span>
-                </div>
-            </div>
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-4 text-base-content/30 group-hover:text-primary group-hover:translate-x-0.5 transition-all">
-                <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
-            </svg>
-        </a>
+    {% include 'notes/partials/_page_counts.html' %}
 
-        {# Organized Tags #}
-        <a href="{% url 'notes:tag_list_page' %}"
-           class="group flex items-center justify-between p-4 bg-base-100 rounded-xl border border-base-200/90 shadow-2xs hover:border-secondary/40 hover:shadow-xs transition-all">
-            <div class="flex items-center gap-3.5">
-                <div class="size-10 rounded-xl bg-secondary/10 text-secondary flex items-center justify-center shrink-0">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-5">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z" />
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6Z" />
-                    </svg>
-                </div>
-                <div>
-                    <span class="text-xs font-medium text-base-content/60 block">Organized Tags</span>
-                    <span class="font-display text-xl font-bold text-base-content leading-tight">{{ tag_count|default:"0" }}</span>
-                </div>
-            </div>
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-4 text-base-content/30 group-hover:text-secondary group-hover:translate-x-0.5 transition-all">
-                <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
-            </svg>
-        </a>
-    </div>
-
-    {# ── Account & Preferences Section ────────────────────────── #}
     <div class="bg-base-100 rounded-2xl border border-base-200/90 shadow-2xs overflow-hidden">
         <div class="px-6 py-4 border-b border-base-200/80 bg-base-100">
             <h2 class="font-display text-sm font-bold tracking-tight text-base-content">Account Details</h2>
-            <p class="text-xs text-base-content/50">Core credentials and workspace environment details</p>
+            <p class="text-xs text-base-content/70">Manage your email and appearance.</p>
         </div>
 
         <div class="divide-y divide-base-200/70 text-xs sm:text-sm">
@@ -98,10 +52,10 @@
             <div class="p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                     <span class="font-semibold text-base-content block">Primary Email</span>
-                    <span class="text-xs text-base-content/50">Used for signing in and notifications</span>
+                    <span class="text-xs text-base-content/70">Used for signing in and notifications</span>
                 </div>
                 <div class="flex items-center gap-2">
-                    <span class="font-mono text-xs px-2.5 py-1 rounded-md bg-base-200/70 border border-base-300/40 text-base-content">
+                    <span class="wrap-anywhere text-sm px-2.5 py-1 rounded-md bg-base-200/70 border border-base-300/40 text-base-content">
                         {% user_display user %}
                     </span>
                     <a href="{% url 'account_email' %}" class="btn btn-ghost btn-xs text-xs text-primary hover:bg-primary/10">Manage</a>
@@ -112,7 +66,7 @@
             <div class="p-5 sm:px-6 flex items-center justify-between gap-2">
                 <div>
                     <span class="font-semibold text-base-content block">Member Since</span>
-                    <span class="text-xs text-base-content/50">Registration timestamp</span>
+                    <span class="text-xs text-base-content/70">Date you joined</span>
                 </div>
                 <span class="text-xs font-medium text-base-content/75">{{ user.date_joined|date:"F j, Y" }}</span>
             </div>
@@ -120,8 +74,8 @@
             {# Theme toggle row #}
             <div class="p-5 sm:px-6 flex items-center justify-between gap-2">
                 <div>
-                    <span class="font-semibold text-base-content block">Theme Preference</span>
-                    <span class="text-xs text-base-content/50">Toggle between paper light and dusk dark modes</span>
+                    <span class="font-semibold text-base-content block">Dark mode</span>
+                    <span class="text-xs text-base-content/70">Use dark mode on this device.</span>
                 </div>
                 {% include 'notes/partials/_theme_toggle.html' with toggle_style="switch" %}
             </div>
@@ -132,12 +86,12 @@
     <div class="bg-base-100 rounded-2xl border border-base-200/90 shadow-2xs overflow-hidden">
         <div class="px-6 py-4 border-b border-base-200/80 bg-base-100">
             <h2 class="font-display text-sm font-bold tracking-tight text-base-content">Security & Access</h2>
-            <p class="text-xs text-base-content/50">Manage credentials and authentication methods</p>
+            <p class="text-xs text-base-content/70">Manage credentials and authentication methods</p>
         </div>
 
         <div class="p-4 sm:p-6 flex flex-col gap-3">
             <a href="{% url 'account_email' %}"
-               class="group flex items-center justify-between p-3.5 sm:p-4 rounded-xl border border-base-200/90 hover:border-primary/40 hover:bg-base-200/30 transition-all">
+               class="group flex items-center justify-between p-3.5 sm:p-4 rounded-xl border border-base-200/90 hover:border-primary/40 hover:bg-base-200/30 transition-colors">
                 <div class="flex items-center gap-3">
                     <div class="size-9 rounded-lg bg-base-200/80 text-base-content/60 group-hover:bg-primary/10 group-hover:text-primary transition-colors flex items-center justify-center shrink-0">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-4.5">
@@ -146,16 +100,16 @@
                     </div>
                     <div>
                         <span class="text-xs sm:text-sm font-semibold text-base-content group-hover:text-primary transition-colors block">Manage Email Addresses</span>
-                        <span class="text-[11px] text-base-content/50">Add secondary email addresses or change primary email</span>
+                        <span class="text-xs text-base-content/70">Add secondary email addresses or change primary email</span>
                     </div>
                 </div>
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-4 text-base-content/30 group-hover:text-primary group-hover:translate-x-0.5 transition-all">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-4 text-base-content/30 group-hover:text-primary group-hover:translate-x-0.5 transition-colors">
                     <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
                 </svg>
             </a>
 
             <a href="{% url 'account_change_password' %}"
-               class="group flex items-center justify-between p-3.5 sm:p-4 rounded-xl border border-base-200/90 hover:border-primary/40 hover:bg-base-200/30 transition-all">
+               class="group flex items-center justify-between p-3.5 sm:p-4 rounded-xl border border-base-200/90 hover:border-primary/40 hover:bg-base-200/30 transition-colors">
                 <div class="flex items-center gap-3">
                     <div class="size-9 rounded-lg bg-base-200/80 text-base-content/60 group-hover:bg-primary/10 group-hover:text-primary transition-colors flex items-center justify-center shrink-0">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-4.5">
@@ -164,15 +118,36 @@
                     </div>
                     <div>
                         <span class="text-xs sm:text-sm font-semibold text-base-content group-hover:text-primary transition-colors block">Change Password</span>
-                        <span class="text-[11px] text-base-content/50">Update your account password for enhanced security</span>
+                        <span class="text-xs text-base-content/70">Update your account password for enhanced security</span>
                     </div>
                 </div>
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-4 text-base-content/30 group-hover:text-primary group-hover:translate-x-0.5 transition-all">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-4 text-base-content/30 group-hover:text-primary group-hover:translate-x-0.5 transition-colors">
                     <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
                 </svg>
             </a>
         </div>
     </div>
+
+    <form method="post" action="{% url 'accounts:ai-preference' %}"
+          class="bg-base-100 rounded-2xl border border-base-200 shadow-2xs p-5 sm:p-6 space-y-3">
+        {% csrf_token %}
+        <label class="flex justify-between items-center gap-4 cursor-pointer">
+            <span class="font-display text-lg font-semibold">AI features</span>
+            <input type="checkbox" name="ai_enabled" class="toggle toggle-primary"
+                   aria-describedby="ai-preference-description" {% if user.ai_enabled %}checked{% endif %}>
+        </label>
+        <div id="ai-preference-description" class="space-y-2 text-sm leading-relaxed text-base-content/75">
+            <p>Use AI to summarize, edit and ask questions about your pages. AI providers receive your requests and relevant text.</p>
+            {% if chat_available %}
+            <p>Multi-page chat also sends saved page text, titles and tags for background indexing. Turning AI back on indexes missing or changed pages.</p>
+            {% endif %}
+            <p>Turning AI off stops new requests. Requests already sent may finish. Saved chats, summaries and indexes are kept.</p>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <a href="{% url 'notes:privacy_policy_page' %}" class="text-sm underline">Privacy policy</a>
+            <button class="btn btn-primary btn-sm" type="submit">Save preference</button>
+        </div>
+    </form>
 
     {# ── Danger Zone ──────────────────────────────────────────── #}
     <div class="bg-base-100 rounded-2xl border border-error/30 shadow-2xs overflow-hidden">

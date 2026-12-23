@@ -64,6 +64,13 @@ def ai_endpoint(form_class):
                     401,
                 )
 
+            if not user.ai_enabled:
+                return _error(
+                    "ai_disabled",
+                    "Enable AI features in Profile & Settings to continue.",
+                    403,
+                )
+
             payload = _json_body(request)
             if payload is None:
                 return _error(
@@ -104,7 +111,9 @@ def ai_endpoint(form_class):
                     503,
                 )
             except AIProviderError as exc:
-                logger.exception("AI provider failed for note %s", note.id)
+                logger.warning(
+                    "AI provider failed for note %s (HTTP %s)", note.id, exc.status_code
+                )
                 return _error("ai_request_failed", str(exc), exc.status_code)
 
         return wrapper

@@ -13,10 +13,10 @@ _PROVIDERS = {
 }
 
 
-def get_ai_model() -> BaseAIProvider:
+def get_ai_model(*, timeout=None) -> BaseAIProvider:
     path = _PROVIDERS.get(settings.AI_PROVIDER)
     if path is None:
         raise AIConfigurationError(f"Unknown AI provider '{settings.AI_PROVIDER}'.")
     return import_string(path)(
-        model=settings.AI_MODEL, timeout=settings.AI_TIMEOUT_SECONDS
+        model=settings.AI_MODEL, timeout=timeout or settings.AI_TIMEOUT_SECONDS
     )

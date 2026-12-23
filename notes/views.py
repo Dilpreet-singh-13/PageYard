@@ -1,26 +1,21 @@
-from django.contrib.postgres import search
-import logging
 import json
-from django.http import JsonResponse
+import logging
+from pathlib import Path
+from uuid import UUID
+
+from botocore.exceptions import BotoCoreError, ClientError
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.paginator import Paginator
-from django.db import connection
-from django.db.models import Q, F
-from django.http import HttpResponse
-from django.shortcuts import render, get_object_or_404, redirect
-from django.urls import reverse
-from django.db.utils import IntegrityError
-from django.views.decorators.http import require_http_methods, require_POST
-from django.utils import timezone
 from django.contrib.postgres.search import SearchQuery, SearchRank
-from django.conf import settings
-from botocore.exceptions import ClientError
+from django.core.paginator import Paginator
+from django.db import IntegrityError, transaction
+from django.db.models import Count, F, Q
+from django.http import Http404, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.views.decorators.http import require_http_methods, require_POST
 
-from .storage import get_r2_client
-from .forms import NoteForm, TagForm
-from .models import Note, Tag, NoteAttachment
-from .utils import _str_to_bool, htmx_toast, build_attachment_key
 from .ai.constants import AI_CLIENT_LIMITS
 from .constants import (
     NOTES_PER_PAGE,
@@ -28,11 +23,15 @@ from .constants import (
     TAG_SEARCH_LIMIT,
     TRASH_RETENTION_DAYS,
 )
+from .forms import NoteForm, SearchFilters, TagForm
+from .models import Note, NoteAttachment, Tag
+from .storage import get_r2_client
+from .utils import _str_to_bool, build_attachment_key, htmx_toast, reconcile_pending
 
 logger = logging.getLogger(__name__)
 
 ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
-MAX_IMAGE_SIZE = 5 * 1024 * 1024  # to keep in sync with imageMaxSize in note_edit.html
+MAX_IMAGE_SIZE = 5 * 1024 * 1024  # Matches imageMaxSize in note-editor.js.
 
 
 def home_view(request):
@@ -48,23 +47,14 @@ def dashboard_view(request):
     logger.debug("Dashboard loaded for user %s", request.user.id)
     user_notes = Note.objects.by_user(request.user).active()
 
-    recent_notes = (
-        user_notes
-        .prefetch_related("tags")
-        .order_by("-updated_at")[:8]
+    cards = user_notes.for_cards()
+    counts = user_notes.aggregate(
+        note_count=Count("pk"), starred_count=Count("pk", filter=Q(is_starred=True))
     )
-    starred_notes = (
-        user_notes
-        .filter(is_starred=True)
-        .prefetch_related("tags")
-        .order_by("-updated_at")[:8]
-    )
-
     context = {
-        "recent_notes": recent_notes,
-        "starred_notes": starred_notes,
-        "note_count": user_notes.count(),
-        "starred_count": user_notes.filter(is_starred=True).count(),
+        "recent_notes": cards[:8],
+        "starred_notes": cards.filter(is_starred=True)[:8],
+        **counts,
         "tag_count": Tag.objects.filter(created_by=request.user).count(),
     }
     return render(request, "notes/dashboard.html", context)
@@ -72,12 +62,7 @@ def dashboard_view(request):
 
 @login_required()
 def notes_list_view(request):
-    notes_queryset = (
-        Note.objects.by_user(request.user)
-        .active()
-        .prefetch_related("tags")
-        .order_by("-updated_at")
-    )
+    notes_queryset = Note.objects.by_user(request.user).active().for_cards()
 
     # show NOTES_PER_PAGE notes per page
     paginator = Paginator(notes_queryset, NOTES_PER_PAGE)
@@ -96,63 +81,54 @@ def notes_list_view(request):
 @login_required()
 def notes_search_view(request):
     """
-    Search notes dynamically using PostgreSQL full-text search when available,
-    or falling back to case-insensitive icontains matching for SQLite and other backends.
+    Search the current user’s active notes with PostgreSQL full-text search.
     """
-    user_notes = (
-        Note.objects.by_user(request.user)
-        .active()
-        .prefetch_related("tags")
-        .order_by("-updated_at")
-    )
+    user_notes = Note.objects.by_user(request.user).active().for_cards()
 
     q = request.GET.get("q", "").strip()
-    tag_id = request.GET.get("tag")
+    filters = SearchFilters(request.GET)
+    valid = filters.is_valid()
     is_starred = _str_to_bool(request.GET.get("is_starred"))
     title_only = _str_to_bool(request.GET.get("title_only"))
-    start_date = request.GET.get("start_date")
-    end_date = request.GET.get("end_date")
 
-    logger.debug("User %s searched notes with query '%s'", request.user.id, q)
+    if not valid:
+        user_notes = user_notes.none()
 
     if q:
-        if connection.vendor == "postgresql":
-            if title_only:
-                # Bypass the combined vector and do a text search on the title
-                user_notes = user_notes.filter(title__search=q).order_by("-updated_at")
-            else:
-                # PostgreSQL GIN-indexed full-text search with rank scoring
-                search_query = SearchQuery(q)
-                user_notes = (
-                    user_notes
-                    .filter(search_vector=search_query)
-                    .annotate(rank=SearchRank(F("search_vector"), search_query))
-                    .order_by("-rank", "-updated_at")
-                )
+        if title_only:
+            # Bypass the combined vector and do a text search on the title
+            user_notes = user_notes.filter(title__search=q).order_by(
+                "-updated_at", "-pk"
+            )
         else:
-            # SQLite / standard DB fallback
-            if title_only:
-                user_notes = user_notes.filter(title__icontains=q)
-            else:
-                user_notes = user_notes.filter(
-                    Q(title__icontains=q) | Q(raw_content__icontains=q)
-                )
+            # PostgreSQL GIN-indexed full-text search with rank scoring
+            search_query = SearchQuery(q)
+            user_notes = (
+                user_notes.filter(search_vector=search_query)
+                .annotate(rank=SearchRank(F("search_vector"), search_query))
+                .order_by("-rank", "-updated_at", "-pk")
+            )
 
-    if tag_id:
-        user_notes = user_notes.filter(tags=tag_id)
+    if tag_id := filters.cleaned_data.get("tag"):
+        user_notes = user_notes.filter(tags__pk=tag_id, tags__created_by=request.user)
 
     if is_starred:
         user_notes = user_notes.filter(is_starred=True)
 
-    if start_date:
+    if start_date := filters.cleaned_data.get("start_date"):
         user_notes = user_notes.filter(updated_at__date__gte=start_date)
-    if end_date:
+    if end_date := filters.cleaned_data.get("end_date"):
         user_notes = user_notes.filter(updated_at__date__lte=end_date)
 
     paginator = Paginator(user_notes, SEARCH_NOTES_PER_PAGE)
     notes_page_obj = paginator.get_page(request.GET.get("page", 1))
 
-    context = {"notes_list": notes_page_obj}
+    context = {
+        "notes_list": notes_page_obj,
+        "invalid_filters": not valid,
+        "is_starred": is_starred,
+        "title_only": title_only,
+    }
 
     if request.htmx:
         return render(request, "notes/partials/partial_notes_list.html", context)
@@ -162,23 +138,25 @@ def notes_search_view(request):
 
 
 @login_required()
+@require_POST
 def create_note_view(request):
     note = Note.objects.create(created_by=request.user)
-    logger.info("User %s created a new note (ID: %s)", request.user, note.id)
+    logger.info("User %s created a new note (ID: %s)", request.user.id, note.id)
     return redirect("notes:note_edit_page", note_id=note.id)
 
 
 @login_required()
 @require_http_methods(["DELETE"])
 def delete_note_view(request, note_id: str):
-    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
-    redirect_url = (
-        reverse("notes:note_trash_list_page")
-        if note.is_trashed
-        else reverse("notes:dashboard")
-    )
     try:
-        note.delete()
+        with transaction.atomic():
+            note = get_object_or_404(
+                Note.objects.by_user(request.user).trashed().select_for_update(),
+                id=note_id,
+            )
+            note.delete()
+    except Http404:
+        raise
     except Exception:
         logger.exception("Failed to delete note %s", note_id)
         messages.error(request, "Could not delete note. Please try again.")
@@ -190,7 +168,7 @@ def delete_note_view(request, note_id: str):
 
     messages.success(request, "Note deleted successfully.")
     response = HttpResponse(status=204)
-    response["HX-Redirect"] = redirect_url
+    response["HX-Redirect"] = reverse("notes:note_trash_list_page")
     return response
 
 
@@ -201,11 +179,10 @@ def note_detail_view(request, note_id: str):
         Note.objects.by_user(request.user),
         id=note_id,
     )
-    is_owner = note.created_by == request.user
 
     context = {
         "note": note,
-        "is_owner": is_owner,
+        "is_owner": True,
         "ai_limits": AI_CLIENT_LIMITS,
     }
     return render(request, "notes/note_detail.html", context)
@@ -214,40 +191,27 @@ def note_detail_view(request, note_id: str):
 @login_required()
 @require_http_methods(["GET", "POST"])
 def edit_note_page_view(request, note_id: str):
-    note: Note = get_object_or_404(
-        Note.objects.by_user(request.user),
-        id=note_id,
-    )
-    tags = Tag.objects.filter(created_by=request.user)
-
+    notes = Note.objects.by_user(request.user).active()
     if request.method == "POST":
-        form = NoteForm(request.POST, instance=note)
-        if form.is_valid():
-            note = form.save()
-
-            # "raw_content" or any field here should be actually present in the model (ie Note)
-            # so keep in sync with models.py
-            if "raw_content" in form.changed_data:
-                try:
+        with transaction.atomic():
+            note = get_object_or_404(notes.select_for_update(), id=note_id)
+            form = NoteForm(request.POST, instance=note)
+            if form.is_valid():
+                note = form.save()
+                if "raw_content" in form.changed_data:
                     note.sync_attachments()
-                except Exception:
-                    # we only log the exception but not fail the request!
-                    # Future TODO: should we also save this somewhere to sync it up later?
-                    # maybe put in a celery queue? or adding everything to celery queues will just bloat everything and we can
-                    # simply assume it will work the next time someone saves the note
-                    logger.exception("Attachment sync failed for note %s", note.id)
-
+        if not form.errors:
             logger.info("User %s updated note (ID: %s)", request.user.id, note.id)
             messages.success(request, "Note saved successfully.")
             return redirect("notes:note_detail_page", note_id=note.id)
         else:
             messages.error(request, "Could not save note. Please fix the errors below.")
     else:
+        note = get_object_or_404(notes, id=note_id)
         form = NoteForm(instance=note)
 
     context = {
         "note": note,
-        "tags": tags,
         "form": form,
         "ai_limits": AI_CLIENT_LIMITS,
     }
@@ -258,7 +222,7 @@ def edit_note_page_view(request, note_id: str):
 @login_required()
 @require_http_methods(["POST"])
 def toggle_star_view(request, note_id: str):
-    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
+    note = get_object_or_404(Note.objects.by_user(request.user).active(), id=note_id)
     try:
         note.is_starred = not note.is_starred
         note.save(update_fields=["is_starred", "updated_at"])
@@ -270,8 +234,9 @@ def toggle_star_view(request, note_id: str):
 
 
 @login_required()
+@require_POST
 def note_trash_view(request, note_id: str):
-    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
+    note = get_object_or_404(Note.objects.by_user(request.user).active(), id=note_id)
 
     try:
         note.trash()
@@ -291,7 +256,7 @@ def note_trash_view(request, note_id: str):
 
 @login_required()
 def trash_list_view(request):
-    trashed_notes = Note.objects.by_user(request.user).trashed()
+    trashed_notes = Note.objects.by_user(request.user).trashed().for_cards()
     return render(request, "notes/trash.html", {"trashed_notes": trashed_notes})
 
 
@@ -299,13 +264,20 @@ def trash_list_view(request):
 @require_http_methods(["POST"])
 def empty_trash_view(request):
     try:
-        count, _ = Note.objects.by_user(request.user).trashed().delete()
+        with transaction.atomic():
+            trash = Note.objects.by_user(request.user).trashed()
+            ids = list(
+                trash.select_for_update().order_by("pk").values_list("pk", flat=True)
+            )
+            _, deleted = trash.filter(pk__in=ids).delete()
+        count = deleted.get(Note._meta.label, 0)
         logger.info("User %s emptied trash (%s notes deleted)", request.user.id, count)
     except Exception:
-        logger.exception("Failed to empty trash for user %s", request.user)
+        logger.exception("Failed to empty trash for user %s", request.user.id)
         return htmx_toast("Could not empty the bin. Please try again later.")
 
-    messages.success(request, f"{count} note(s) permanently deleted.")
+    noun = "page" if count == 1 else "pages"
+    messages.success(request, f"{count} {noun} permanently deleted.")
     response = HttpResponse(status=204)
     response["HX-Redirect"] = reverse("notes:note_trash_list_page")
     return response
@@ -335,7 +307,7 @@ def restore_note_view(request, note_id: str):
 @login_required()
 @require_http_methods(["GET"])
 def note_tag_search_view(request, note_id: str):
-    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
+    note = get_object_or_404(Note.objects.by_user(request.user).active(), id=note_id)
     query = request.GET.get("q", "").strip()
 
     existing_tag_ids = note.tags.values_list("id", flat=True)
@@ -362,29 +334,28 @@ def note_tag_search_view(request, note_id: str):
 @login_required()
 @require_http_methods(["POST"])
 def note_tag_add_view(request, note_id: str):
-    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
+    note = get_object_or_404(Note.objects.by_user(request.user).active(), id=note_id)
 
     tag_id = request.POST.get("tag_id", "").strip()
     tag_name = request.POST.get("tag_name", "").strip()
 
     tag = None
     if tag_id:
+        try:
+            tag_id = UUID(tag_id)
+        except ValueError:
+            return htmx_toast("Choose a valid tag.")
         tag = get_object_or_404(Tag, id=tag_id, created_by=request.user)
     elif tag_name:
         # case-insensitive dedup so "Chemistry" and "chemistry" don't split into two tags
         tag = Tag.objects.filter(created_by=request.user, name__iexact=tag_name).first()
         if tag is None:
-            form = TagForm({"name": tag_name[:50]})
-            if form.is_valid():
-                try:
-                    tag = form.save(commit=False)
-                    tag.created_by = request.user
-                    tag.save()
-                except Exception:
-                    logger.exception(
-                        "Failed to create tag '%s' for note %s", tag_name, note_id
-                    )
-                    tag = None
+            form = TagForm({"name": tag_name})
+            if not form.is_valid():
+                return htmx_toast(form.errors["name"][0])
+            tag, _ = Tag.objects.get_or_create(
+                name=form.cleaned_data["name"], created_by=request.user
+            )
 
     if tag is not None:
         note.tags.add(tag)
@@ -397,7 +368,7 @@ def note_tag_add_view(request, note_id: str):
 @login_required()
 @require_http_methods(["DELETE"])
 def note_tag_remove_view(request, note_id: str, tag_id: str):
-    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
+    note = get_object_or_404(Note.objects.by_user(request.user).active(), id=note_id)
     tag = get_object_or_404(Tag, id=tag_id, created_by=request.user)
 
     note.tags.remove(tag)
@@ -405,9 +376,22 @@ def note_tag_remove_view(request, note_id: str, tag_id: str):
     return HttpResponse("")  # empty body removes the chip from the DOM
 
 
+def _tags_with_counts(user):
+    return (
+        Tag.objects.filter(created_by=user)
+        .annotate(
+            page_count=Count(
+                "notes",
+                filter=Q(notes__created_by=user, notes__status=Note.Status.ACTIVE),
+            )
+        )
+        .order_by("name")
+    )
+
+
 @login_required()
 def tag_list_view(request):
-    tags = Tag.objects.filter(created_by=request.user).order_by("name")
+    tags = _tags_with_counts(request.user)
     context = {"tags": tags}
     return render(request, "notes/tags.html", context)
 
@@ -418,20 +402,22 @@ def tag_create_view(request):
     form = TagForm(request.POST)
     if not form.is_valid():
         error_msg = form.errors.get("name", ["Invalid tag name."])[0]
-        logger.warning("Tag creation failed for user %s: %s", request.user.id, error_msg)
+        logger.warning(
+            "Tag creation failed for user %s: %s", request.user.id, error_msg
+        )
         return htmx_toast(error_msg)
     try:
         tag = form.save(commit=False)
         tag.created_by = request.user
         tag.save()
-        logger.info("User %s created tag '%s' (ID: %s)", request.user.id, tag.name, tag.id)
+        logger.info("User %s created tag %s", request.user.id, tag.id)
     except IntegrityError:
         return htmx_toast(f"A tag named '{form.cleaned_data['name']}' already exists.")
     except Exception:
         logger.exception("Failed to create tag")
         return htmx_toast("Could not create tag. Please try again.")
 
-    context = {"tag": tag}
+    context = {"tag": _tags_with_counts(request.user).get(pk=tag.pk)}
     return render(request, "notes/partials/partial_tag_item.html", context)
 
 
@@ -443,19 +429,24 @@ def tag_edit_view(request, tag_id: str):
 
     if not form.is_valid():
         error_msg = form.errors.get("name", ["Invalid tag name."])[0]
-        logger.warning("Tag edit failed for tag %s by user %s: %s", tag_id, request.user.id, error_msg)
+        logger.warning(
+            "Tag edit failed for tag %s by user %s: %s",
+            tag_id,
+            request.user.id,
+            error_msg,
+        )
         return htmx_toast(error_msg)
 
     try:
         tag = form.save()
-        logger.info("User %s updated tag %s to name '%s'", request.user.id, tag.id, tag.name)
+        logger.info("User %s updated tag %s", request.user.id, tag.id)
     except IntegrityError:
         return htmx_toast(f"A tag named '{form.cleaned_data['name']}' already exists.")
     except Exception:
         logger.exception("Failed to edit tag %s", tag_id)
         return htmx_toast("Could not update tag. Please try again.")
 
-    context = {"tag": tag}
+    context = {"tag": _tags_with_counts(request.user).get(pk=tag.pk)}
     return render(request, "notes/partials/partial_tag_item.html", context)
 
 
@@ -465,7 +456,7 @@ def tag_delete_view(request, tag_id: str):
     tag = get_object_or_404(Tag, id=tag_id, created_by=request.user)
     try:
         tag.delete()
-        logger.info("User %s deleted tag (ID: %s)", request.user, tag.id)
+        logger.info("User %s deleted tag (ID: %s)", request.user.id, tag_id)
     except Exception:
         logger.exception("Failed to delete tag %s", tag_id)
         return htmx_toast("Could not delete tag. Please try again.")
@@ -477,61 +468,45 @@ def tag_delete_view(request, tag_id: str):
 @require_http_methods(["GET"])
 def tag_search_view(request):
     query = request.GET.get("q", "").strip()
+    tags = _tags_with_counts(request.user)
     if query:
-        tags = Tag.objects.filter(
-            name__icontains=query, created_by=request.user
-        ).order_by("name")
-    else:
-        tags = Tag.objects.filter(created_by=request.user)
-
-    context = {"tags": tags}
+        tags = tags.filter(name__icontains=query)
+    context = {"tags": tags, "query": query}
     return render(request, "notes/partials/partial_tag_list.html", context)
 
 
 @login_required()
 @require_POST
 def note_attachment_presign(request, note_id: str):
-    note = get_object_or_404(Note.objects.by_user(request.user), id=note_id)
+    note = get_object_or_404(Note.objects.by_user(request.user).active(), id=note_id)
 
     try:
-        body: dict = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
-        logger.warning(
-            "Presign request from user %s had malformed JSON body", request.user.id
-        )
+        body = json.loads(request.body)
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
         return JsonResponse({"error": "invalidRequest"}, status=400)
 
-    filename: str = body.get("filename", "")
-    mime_type: str = body.get("mime_type", "")
-
-    try:
-        file_size: int = int(body["size"])
-    except (TypeError, ValueError, KeyError):
-        logger.warning(
-            "Presign request from user %s missing or invalid 'size' field",
-            request.user.id,
-        )
-        return JsonResponse({"error": "invalidFileSize"}, status=400)
-
-    if not filename:
-        logger.warning("Presign request from user %s missing filename", request.user.id)
+    filename = body.get("filename")
+    mime_type = body.get("mime_type")
+    file_size = body.get("size")
+    if (
+        not isinstance(filename, str)
+        or not filename
+        or len(filename) > 255
+        or "\x00" in filename
+    ):
         return JsonResponse({"error": "noFileGiven"}, status=400)
-    if mime_type not in ALLOWED_IMAGE_TYPES:
-        logger.warning(
-            "Presign request from user %s rejected: disallowed mime type '%s'",
-            request.user.id,
-            mime_type,
-        )
+    if not isinstance(mime_type, str) or mime_type not in ALLOWED_IMAGE_TYPES:
         return JsonResponse({"error": "typeNotAllowed"}, status=415)
+    if Path(filename).suffix.lower() not in {".jpg", ".jpeg", ".png", ".gif", ".webp"}:
+        return JsonResponse({"error": "typeNotAllowed"}, status=415)
+    if type(file_size) is not int or file_size < 1:
+        return JsonResponse({"error": "invalidFileSize"}, status=400)
     if file_size > MAX_IMAGE_SIZE:
-        logger.warning(
-            "Presign request from user %s rejected: file too large (%d bytes)",
-            request.user.id,
-            file_size,
-        )
         return JsonResponse({"error": "fileTooLarge"}, status=413)
 
-    attachment = NoteAttachment.objects.create(
+    attachment = NoteAttachment(
         note=note,
         uploaded_by=request.user,
         original_filename=filename,
@@ -547,12 +522,8 @@ def note_attachment_presign(request, note_id: str):
     )
 
     attachment.file.name = object_key
-    attachment.save(update_fields=["file"])
-
-    client = get_r2_client()
-
     try:
-        upload_url: str = client.generate_presigned_url(
+        upload_url = get_r2_client().generate_presigned_url(
             "put_object",
             Params={
                 "Bucket": settings.AWS_STORAGE_BUCKET_NAME,
@@ -562,15 +533,15 @@ def note_attachment_presign(request, note_id: str):
             ExpiresIn=settings.AWS_ATTACHMENT_UPLOAD_EXPIRY,
         )
     except Exception:
-        logger.exception(
+        logger.error(
             "Failed to generate presigned URL for attachment %s (note %s, user %s)",
             attachment.id,
             note_id,
             request.user.id,
         )
-        attachment.delete()
         return JsonResponse({"error": "presignFailed"}, status=500)
 
+    attachment.save(force_insert=True)
     logger.info(
         "Presigned PUT URL generated: attachment %s for note %s by user %s",
         attachment.id,
@@ -584,9 +555,7 @@ def note_attachment_presign(request, note_id: str):
 
     return JsonResponse(
         {
-            "attachment_id": str(
-                attachment.id
-            ),  # not needed right now, might be neded for future features
+            "attachment_id": str(attachment.id),
             "upload_url": upload_url,
             "public_url": attachment.file.url,
             "complete_url": complete_url,
@@ -597,54 +566,22 @@ def note_attachment_presign(request, note_id: str):
 @login_required()
 @require_POST
 def note_attachment_complete(request, attachment_id: str):
-    attachment: NoteAttachment = get_object_or_404(
-        NoteAttachment, id=attachment_id, uploaded_by=request.user
+    attachment = get_object_or_404(
+        NoteAttachment,
+        pk=attachment_id,
+        uploaded_by=request.user,
+        note__created_by=request.user,
+        note__status=Note.Status.ACTIVE,
     )
-
-    if attachment.status != NoteAttachment.UploadStatus.PENDING:
-        logger.warning(
-            "Complete called on non-PENDING attachment %s (status=%s) by user %s",
-            attachment_id,
-            attachment.status,
-            request.user.id,
-        )
-        return JsonResponse({"error": "alreadyCompleted"}, status=400)
-
-    client = get_r2_client()
-
-    try:
-        client.head_object(
-            Bucket=settings.AWS_STORAGE_BUCKET_NAME, Key=attachment.file.name
-        )
-    except ClientError as exc:
-        code = exc.response["Error"]["Code"]
-        if code in ("404", "NoSuchKey", "NotFound"):
-            logger.warning(
-                "Complete called but file not found in R2 for attachment %s (key=%s)",
-                attachment_id,
-                attachment.file.name,
-            )
+    if attachment.status == NoteAttachment.UploadStatus.PENDING:
+        try:
+            outcome = reconcile_pending(attachment)
+        except (BotoCoreError, ClientError):
+            logger.warning("Storage check failed for attachment %s", attachment_id)
+            return JsonResponse({"error": "uploadCheckFailed"}, status=503)
+        if outcome == "missing":
             return JsonResponse({"error": "uploadMissing"}, status=400)
+        if outcome == "gone":
+            raise Http404
 
-        logger.exception(
-            "Unexpected R2 error during head_object for attachment %s", attachment_id
-        )
-        raise
-
-    attachment.status = NoteAttachment.UploadStatus.COMPLETE
-    attachment.save(update_fields=["status"])
-
-    logger.info(
-        "Attachment %s marked COMPLETE for note %s by user %s",
-        attachment_id,
-        attachment.note_id,
-        request.user.id,
-    )
-
-    return JsonResponse(
-        {
-            "url": attachment.file.url,
-            # unused right now, no alt text supported by easyMDE right now
-            # "markdown": f"![{escape_markdown_alt(attachment.original_filename)}]({attachment.file.url})",
-        }
-    )
+    return JsonResponse({"url": attachment.file.url})

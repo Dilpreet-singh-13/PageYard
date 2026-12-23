@@ -6,6 +6,7 @@ build/
 dist/
 wheels/
 *.egg-info
+*ruff_cache/
 
 # Environment variable files
 .env
@@ -15,12 +16,13 @@ wheels/
 # Tailwind dev setup
 node_modules/
 
-# temp & secret files
+# temp, secret, misc files
 TODO.txt
 TODO.md
 db.sqlite3
 google_client_secret.json
 deployment_checklist.md
+*_PLAN.md
 
 
 # agent skills

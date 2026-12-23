@@ -26,7 +26,7 @@
 
             <div x-show="adding" x-cloak @click.outside="adding = false" class="flex flex-col">
                 <input x-ref="tagInput" type="text"
-                    placeholder="Search or create..."
+                    placeholder="Search or create…" aria-label="Find or create a tag" maxlength="128" hx-sync="this:replace"
                     name="q"
                     hx-get="{% url 'notes:note_tag_search_page' note.id %}"
                     hx-trigger="input changed delay:250ms, focus"

@@ -1,11 +1,13 @@
 import re
 import uuid
 from django.conf import settings
-from django.db import models
-from django.contrib.postgres.search import SearchVectorField
 from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVectorField
+from django.db import models, transaction
+from django.db.models.functions import Substr
 from django.utils import timezone
-from .constants import TRASH_RETENTION_DAYS
+from pgvector.django import HnswIndex, VectorField
+
 from .render import render_markdown
 
 PLAIN_PREVIEW_MAX_LENGTH = 250
@@ -42,7 +44,9 @@ def _make_plain_preview(raw_content: str) -> str:
 
 # Kept in sync with build_attachment_key() inside utils
 # scans for public/images/<user_id>/<note_id>/<attachment_uuid>.<ext>
-ATTACHMENT_ID_RE = re.compile(r"/public/images/[^/]+/[^/]+/([0-9a-f-]{36})\.")
+ATTACHMENT_ID_RE = re.compile(
+    r"/public/images/[^/]+/[^/]+/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\."
+)
 
 
 class Tag(models.Model):
@@ -55,6 +59,10 @@ class Tag(models.Model):
         editable=False,
     )
 
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        return super().save(*args, **kwargs)
+
     class Meta:
         unique_together = ["name", "created_by"]
         ordering = ["name"]
@@ -66,7 +74,6 @@ class Tag(models.Model):
         return self.name
 
 
-# No .get method overlaod so Note.objects.get() works as is, removing any chances of unexpected behavious
 class NoteQuerySet(models.QuerySet):
     def active(self):
         return self.filter(status=Note.Status.ACTIVE)
@@ -76,6 +83,21 @@ class NoteQuerySet(models.QuerySet):
 
     def by_user(self, user):
         return self.filter(created_by=user)
+
+    def for_cards(self):
+        """Keep pagination stable and avoid fetching full bodies and search vectors."""
+        return (
+            self.defer("raw_content", "rendered_content", "search_vector")
+            .annotate(
+                preview_fallback=models.Case(
+                    models.When(plain_preview="", then=Substr("raw_content", 1, 181)),
+                    default=models.Value(""),
+                    output_field=models.TextField(),
+                )
+            )
+            .prefetch_related("tags")
+            .order_by("-updated_at", "-pk")
+        )
 
 
 class Note(models.Model):
@@ -120,40 +142,45 @@ class Note(models.Model):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # Track the initial/original state to skip re-rendering when
-        # only metadata changes (eg starred, trashed). So we avoid unnecessary markdown
-        # parsing, cleaning on every save
-        self._original_raw_content = self.raw_content
+        # Reading the descriptor here would fetch deferred bodies one by one.
+        self._original_raw_content = self.__dict__.get("raw_content")
 
     def update_render_markdown(self):
         """Rendering and sanitizing of the raw markdown content."""
         self.rendered_content = render_markdown(self.raw_content)
         self.plain_preview = _make_plain_preview(self.raw_content)
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        # only re-render if content actually changes OR
-        # the object is brand new being created.
-        if self._state.adding or self.raw_content != self._original_raw_content:
+        fields = kwargs.get("update_fields")
+        saving_body = "raw_content" in self.__dict__ and (
+            fields is None or "raw_content" in fields
+        )
+        if saving_body and (
+            self._state.adding or self.raw_content != self._original_raw_content
+        ):
             self.update_render_markdown()
+            if fields is not None:
+                kwargs["update_fields"] = set(fields) | {
+                    "rendered_content",
+                    "plain_preview",
+                }
 
         super().save(*args, **kwargs)
 
-        # reset the tracker after a successful save, so next save() can detect changes
-        self._original_raw_content = self.raw_content
+        if saving_body:
+            self._original_raw_content = self.raw_content
 
-    # State tensition helpers: trash note, recover note
     def trash(self) -> None:
-        f"Soft delete. Put the note in trash. A note stays in trash for {TRASH_RETENTION_DAYS} days unless restored, after {TRASH_RETENTION_DAYS} days its auto-purged by background celery job."
+        """Start the retention period without deleting attachments or tags."""
         self.status = self.Status.TRASH
         self.trashed_at = timezone.now()
-        self.updated_at = timezone.now()
         self.save(update_fields=["status", "trashed_at", "updated_at"])
 
     def restore(self) -> None:
-        "Restore note from trash back to active"
+        """Restore the note and let the save signal refresh its index."""
         self.status = self.Status.ACTIVE
         self.trashed_at = None
-        self.updated_at = timezone.now()
         self.save(update_fields=["status", "trashed_at", "updated_at"])
 
     def sync_attachments(self) -> None:
@@ -161,20 +188,12 @@ class Note(models.Model):
         Reconciles NoteAttachments against raw_content.
         Marks attachments missing from the text as orphaned, and un-orphans any that have been re-added.
         """
-        # this function is overall quite well optimized as we avoid pulling attachments into memory
-        # and useing python to iterate in a for loop
-        # instead Django convets these directly into SQL statements executed on the DB
-
-        # get all currently present attachment IDs in the latest raw content
         present_attachment_ids = set(ATTACHMENT_ID_RE.findall(self.raw_content))
-        # get all the IDs that were linked to the Note & marked Completed, we'll filter out from these
         all_completed_attachments = self.attachments.filter(
             status=NoteAttachment.UploadStatus.COMPLETE
         )
 
-        # remove the attachments that still exist > now only the ones not currently present remain
-        # then filter out the ones that haven't been orphaned yet (ie orphaned_at=null)
-        # finally set to orphaned
+        # Repeated saves must not restart the retention period.
         all_completed_attachments.exclude(id__in=present_attachment_ids).filter(
             orphaned_at__isnull=True
         ).update(orphaned_at=timezone.now())
@@ -266,3 +285,162 @@ class NoteAttachment(models.Model):
 
     def __str__(self):
         return f"{self.original_filename} -> note: {self.note_id}"
+
+
+class NoteIndexState(models.Model):
+    """Tracks RAG chunking and embedding state for a note."""
+
+    class IndexStatus(models.TextChoices):
+        PENDING = "pending", "Pending"
+        INDEXED = "indexed", "Indexed"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    note = models.OneToOneField(
+        Note,
+        on_delete=models.CASCADE,
+        related_name="index_state",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=IndexStatus.choices,
+        default=IndexStatus.PENDING,
+        db_index=True,
+    )
+    revision = models.UUIDField(default=uuid.uuid4, editable=False)
+    index_version = models.CharField(max_length=32, blank=True)
+    content_hash = models.CharField(max_length=64, blank=True, default="")
+    embedding_provider = models.CharField(max_length=64, blank=True, default="")
+    embedding_model = models.CharField(max_length=128, blank=True, default="")
+    embedding_dimensions = models.PositiveIntegerField(null=True, blank=True)
+    # Length-weighted normalized mean of chunk embeddings for future note-similarity features.
+    note_centroid = VectorField(
+        dimensions=settings.EMBEDDING_DIMENSIONS,
+        null=True,
+        blank=True,
+    )
+    last_error = models.TextField(blank=True, default="")
+    indexed_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"IndexState({self.note_id}: {self.status})"
+
+
+class NoteChunk(models.Model):
+    """Heading-aware Markdown chunk with vector and full-text search indexes."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    note = models.ForeignKey(
+        Note,
+        on_delete=models.CASCADE,
+        related_name="chunks",
+    )
+    chunk_index = models.PositiveIntegerField()
+    heading_path = models.CharField(max_length=512, blank=True, default="")
+    heading_slug = models.CharField(max_length=256, blank=True, default="")
+    content = models.TextField()
+    contextual_text = models.TextField()
+    char_count = models.PositiveIntegerField(default=0)
+    embedding = VectorField(dimensions=settings.EMBEDDING_DIMENSIONS)
+    search_vector = SearchVectorField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["note", "chunk_index"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["note", "chunk_index"],
+                name="notes_note_chunk_idx_uniq",
+            ),
+        ]
+        indexes = [
+            HnswIndex(
+                name="notes_chunk_embedding_hnsw",
+                fields=["embedding"],
+                m=16,
+                ef_construction=64,
+                opclasses=["vector_cosine_ops"],
+            ),
+            GinIndex(
+                fields=["search_vector"],
+                name="notes_chunk_search_gin",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Chunk {self.chunk_index} of note {self.note_id}"
+
+
+class ChatSession(models.Model):
+    """Persisted multi-note RAG conversation thread owned by a user."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="chat_sessions",
+    )
+    title = models.CharField(max_length=256, default="New chat")
+    scope_config = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True, db_index=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        indexes = [
+            models.Index(fields=["user", "-updated_at"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.title} ({self.user_id})"
+
+
+class ChatMessage(models.Model):
+    """Single message within a ChatSession, storing grounded citations."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued"
+        RUNNING = "running"
+        COMPLETE = "complete"
+        FAILED = "failed"
+
+    request_id = models.UUIDField()
+    status = models.CharField(max_length=12, choices=Status, default=Status.COMPLETE)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Role(models.TextChoices):
+        USER = "user", "User"
+        ASSISTANT = "assistant", "Assistant"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(
+        ChatSession,
+        on_delete=models.CASCADE,
+        related_name="messages",
+    )
+    role = models.CharField(max_length=16, choices=Role.choices)
+    content = models.TextField()
+    rendered_html = models.TextField(blank=True, default="")
+    citations = models.JSONField(default=list, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session", "request_id", "role"], name="chat_turn_role_unique"
+            ),
+            models.UniqueConstraint(
+                fields=["session"],
+                condition=models.Q(status__in=["queued", "running"]),
+                name="chat_one_active_answer",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["session", "created_at"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.role} message in session {self.session_id}"

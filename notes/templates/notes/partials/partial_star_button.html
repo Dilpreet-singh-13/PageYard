@@ -1,7 +1,8 @@
 <button type="button"
         hx-post="{% url 'notes:toggle_star_page' note.id %}"
         hx-swap="outerHTML"
-        class="btn btn-circle btn-ghost btn-xs shrink-0 text-base-content/40 hover:text-warning hover:bg-warning/10 transition-colors"
+        class="btn btn-circle btn-ghost btn-sm shrink-0 text-base-content/65 hover:text-warning hover:bg-warning/10 transition-colors"
+        aria-label="Star {{ note.title }}" aria-pressed="{{ note.is_starred|yesno:'true,false' }}"
         title="{% if note.is_starred %}Unstar Note{% else %}Star Note{% endif %}"
         @click.stop>
 	{% if note.is_starred %}
