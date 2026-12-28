@@ -1,0 +1,16 @@
+{# Resolve before styles load. Older clients stored the full theme name. #}
+<script data-light="{{ theme_light }}" data-dark="{{ theme_dark }}">
+    (() => {
+        const root = document.documentElement;
+        const { light, dark } = document.currentScript.dataset;
+        let mode;
+        try {
+            mode = localStorage.getItem('pageyard-theme');
+        } catch { /* Storage may be disabled. */ }
+        const useDark = mode === 'dark' || mode?.endsWith('-dusk') ||
+            (!mode && matchMedia('(prefers-color-scheme: dark)').matches);
+        root.dataset.themeLight = light;
+        root.dataset.themeDark = dark;
+        root.dataset.theme = useDark ? dark : light;
+    })();
+</script>

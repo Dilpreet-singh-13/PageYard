@@ -1,0 +1,9 @@
+"""Constants for RAG chunking, indexing, and retrieval."""
+
+CHUNKER_VERSION = "v3"
+
+CHUNK_TARGET_CHARS = 1400
+CHUNK_HARD_MAX_CHARS = 2400
+CHUNK_OVERLAP_CHARS = 160
+
+INDEX_DEBOUNCE_SECONDS = 5

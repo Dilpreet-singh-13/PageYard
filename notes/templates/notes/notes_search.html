@@ -10,8 +10,8 @@
        tag: '{{ request.GET.tag|default:""|escapejs }}',
        startDate: '{{ request.GET.start_date|default:""|escapejs }}',
        endDate: '{{ request.GET.end_date|default:""|escapejs }}',
-       isStarred: {% if request.GET.is_starred == 'true' or request.GET.is_starred == 'on' %}true{% else %}false{% endif %},
-       titleOnly: {% if request.GET.title_only == 'true' or request.GET.title_only == 'on' %}true{% else %}false{% endif %},
+       isStarred: {% if is_starred %}true{% else %}false{% endif %},
+       titleOnly: {% if title_only %}true{% else %}false{% endif %},
        get hasActiveSearch() {
          return Boolean(this.q.trim() || this.tag || this.startDate || this.endDate || this.isStarred || this.titleOnly);
        },
@@ -27,7 +27,7 @@
      }">
 
   {# ── Header ─────────────────────────────────────────────────── #}
-  <header class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+  <header class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
     <div>
       <h1 class="font-display text-2xl sm:text-3xl font-bold tracking-tight text-base-content leading-tight">
         Advanced Search
@@ -50,30 +50,31 @@
         hx-get="{% url 'notes:notes_search_page' %}"
         hx-target="#search-notes-container"
         hx-swap="innerHTML"
+        hx-sync="this:replace"
         hx-trigger="submit, input changed delay:400ms, change delay:400ms"
-        hx-push-url="true"
+        hx-replace-url="true"
         hx-indicator="#search-spinner"
         x-ref="searchForm"
         class="bg-base-100 rounded-xl p-4 sm:p-5 border border-base-200/90 shadow-2xs flex flex-col gap-4">
 
     {# Search input bar #}
-    <div class="flex flex-col sm:flex-row gap-3">
+    <div class="flex flex-col lg:flex-row gap-3">
       <div class="relative flex items-center grow">
         <svg class="absolute left-3.5 size-4 text-base-content/40 pointer-events-none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="11" cy="11" r="8"></circle>
           <path d="m21 21-4.3-4.3"></path>
         </svg>
-        <input type="text"
+        <input type="search" aria-label="Search pages"
                name="q"
                x-model="q"
-               placeholder="Search by page title or content..."
-               class="input input-sm h-11 w-full rounded-xl pl-10 pr-10 bg-base-200/50 border border-base-300/50 text-base sm:text-sm placeholder:text-base-content/40 focus:bg-base-100 focus:border-primary focus:outline-hidden transition-all" />
+               placeholder="Search titles and content…"
+               class="input input-sm h-11 w-full rounded-xl pl-10 pr-10 bg-base-200/50 border border-base-300/50 text-base sm:text-sm placeholder:text-base-content/40 focus:bg-base-100 focus:border-primary focus:outline-hidden transition-colors" />
         <span id="search-spinner" class="htmx-indicator loading loading-spinner loading-xs text-primary absolute right-3.5"></span>
       </div>
 
-      <div class="flex items-center gap-2 shrink-0">
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
         <button type="button"
-                @click="filtersOpen = !filtersOpen"
+                @click="filtersOpen = !filtersOpen" :aria-expanded="filtersOpen" aria-controls="filters"
                 class="btn btn-ghost btn-sm h-11 px-3 text-xs font-medium text-base-content/70 hover:text-base-content hover:bg-base-200/60 rounded-xl gap-1.5 border border-base-200/80">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" class="size-4">
             <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75" />
@@ -97,17 +98,17 @@
     </div>
 
     {# Expandable Filters Section #}
-    <div x-show="filtersOpen"
-         x-transition:enter="transition-all ease-out duration-200"
+    <div id="filters" x-show="filtersOpen" x-cloak
+         x-transition:enter="transition-opacity ease-out duration-200"
          x-transition:enter-start="opacity-0 -translate-y-2"
          x-transition:enter-end="opacity-100 translate-y-0"
          class="pt-3 border-t border-base-200/80">
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 items-end">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 items-end">
         {# Tag Select #}
         <div class="flex flex-col gap-1">
-          <label class="text-xs font-medium text-base-content/70">Tag</label>
-          <select name="tag" x-model="tag" class="select select-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-base sm:text-xs font-medium text-base-content/80 focus:border-primary focus:outline-hidden">
+          <label class="text-xs font-medium text-base-content/70" for="tag">Tag</label>
+          <select id="tag" name="tag" x-model="tag" class="select select-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-base sm:text-xs font-medium text-base-content/80 focus:border-primary focus:outline-hidden">
             <option value="">All tags</option>
             {% for tag in user_tags %}
               <option value="{{ tag.id }}">{{ tag.name }}</option>
@@ -117,18 +118,18 @@
 
         {# Updated After #}
         <div class="flex flex-col gap-1">
-          <label class="text-xs font-medium text-base-content/70">Updated after</label>
+          <label class="text-xs font-medium text-base-content/70" for="start-date">Updated from</label>
           <input type="date"
-                 name="start_date"
+                 id="start-date" name="start_date"
                  x-model="startDate"
                  class="input input-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-base sm:text-xs text-base-content/80 focus:border-primary focus:outline-hidden" />
         </div>
 
         {# Updated Before #}
         <div class="flex flex-col gap-1">
-          <label class="text-xs font-medium text-base-content/70">Updated before</label>
+          <label class="text-xs font-medium text-base-content/70" for="end-date">Updated through</label>
           <input type="date"
-                 name="end_date"
+                 id="end-date" name="end_date"
                  x-model="endDate"
                  class="input input-sm h-9 w-full rounded-lg bg-base-200/50 border border-base-300/50 text-base sm:text-xs text-base-content/80 focus:border-primary focus:outline-hidden" />
         </div>
@@ -163,7 +164,7 @@
   </form>
 
   {# ── Results Grid ───────────────────────────────────────────── #}
-  <div id="search-notes-container" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+  <div id="search-notes-container" aria-live="polite" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
     {% include 'notes/partials/partial_notes_list.html' %}
   </div>
 

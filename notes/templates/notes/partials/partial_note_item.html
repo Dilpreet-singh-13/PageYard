@@ -1,20 +1,21 @@
-<a
-  href="{% url 'notes:note_detail_page' note.id %}"
-  class="group relative flex flex-col bg-base-100 rounded-xl p-4 sm:p-5 border border-base-200/90 shadow-2xs hover:border-primary/40 hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 h-full overflow-hidden {% if note.is_trashed %}opacity-75 border-error/20{% endif %}"
+<article
+  class="group relative flex flex-col bg-base-100 rounded-xl p-4 sm:p-5 border border-base-200/90 shadow-2xs hover:border-primary/40 hover:shadow-md transition-colors focus-within:ring-2 focus-within:ring-primary h-full overflow-hidden {% if note.is_trashed %}opacity-75 border-error/20{% endif %}"
 >
   {# Top row: title & actions #}
   <div class="flex justify-between items-start w-full gap-2 mb-1.5">
     <h3 class="font-display font-semibold text-base text-base-content group-hover:text-primary transition-colors tracking-tight line-clamp-1 min-w-0">
-      {{ note.title|default:"Untitled Note" }}
+      <a href="{% url 'notes:note_detail_page' note.id %}" class="after:absolute after:inset-0">
+        {{ note.title|default:"Untitled Note" }}
+      </a>
     </h3>
 
-    <div class="shrink-0 -mt-1 -mr-1">
+    <div class="relative z-10 shrink-0 -mt-1 -mr-1">
       {% if note.is_trashed %}
         <button type="button"
                 hx-post="{% url 'notes:restore_note_page' note.id %}"
                 hx-swap="outerHTML"
                 class="btn btn-circle btn-ghost btn-xs text-success hover:bg-success/10 transition-colors"
-                title="Restore Note"
+                title="Restore page" aria-label="Restore {{ note.title }}"
                 @click.stop>
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="size-4">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3" />
@@ -27,13 +28,13 @@
   </div>
 
   {# Note preview content #}
-  <p class="text-xs text-base-content/65 line-clamp-3 leading-relaxed mb-4 grow font-normal">
+  <p class="text-sm text-base-content/75 line-clamp-3 leading-relaxed mb-4 grow font-normal">
     {% if note.plain_preview %}
       {{ note.plain_preview }}
-    {% elif note.raw_content %}
-      {{ note.raw_content|truncatechars:180 }}
+    {% elif note.preview_fallback %}
+      {{ note.preview_fallback|truncatechars:180 }}
     {% else %}
-      <span class="text-base-content/35 italic">Empty page...</span>
+      <span class="text-base-content/65 italic">Empty page</span>
     {% endif %}
   </p>
 
@@ -43,7 +44,7 @@
       {% if tag_count %}
         <div class="flex items-center gap-1.5 min-w-0 overflow-hidden">
           {% for tag in note.tags.all|slice:":2" %}
-            <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-base-200/80 text-base-content/70 border border-base-300/40 truncate max-w-[85px]">
+            <span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-base-200/80 text-base-content/70 border border-base-300/40 truncate max-w-[85px]">
               {{ tag.name }}
             </span>
           {% endfor %}
@@ -52,11 +53,11 @@
           {% endif %}
         </div>
       {% else %}
-        <span class="text-[11px] text-base-content/35 italic">No tags</span>
+        <span class="text-xs text-base-content/65 italic">No tags</span>
       {% endif %}
     {% endwith %}
 
-    <span class="text-[11px] font-normal text-base-content/50 shrink-0 whitespace-nowrap">
+    <span class="text-xs font-normal text-base-content/65 text-right">
       {% if note.is_trashed %}
         Deleted {{ note.trashed_at|default:note.updated_at|timesince }} ago
       {% else %}
@@ -64,4 +65,4 @@
       {% endif %}
     </span>
   </div>
-</a>
+</article>

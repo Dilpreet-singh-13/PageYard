@@ -9,7 +9,7 @@ working with a note.
 
 - **Backend**: Python (Django 5.2)
 - **Frontend**: HTMX, Alpine.js, Tailwind CSS v4, DaisyUI 5
-- **Database**: PostgreSQL (production / full-text search) or SQLite (local development) via `dj-database-url`
+- **Database**: PostgreSQL with `pgvector` (required) via `dj-database-url`
 - **Cache**: Redis (Upstash or local) via `django-redis` for rate limiting and app caching (falls back to in-memory `LocMemCache` in local dev)
 - **Task Queue & Scheduler**: Celery & Celery Beat (RabbitMQ broker, Redis result backend) for automated cleanup
 - **Object Storage**: Cloudflare R2 / AWS S3 via `django-storages` and `boto3` (client-side presigned direct uploads)
@@ -30,17 +30,23 @@ working with a note.
   - Review a proposed edit before applying it; the note is unchanged until the user applies the suggestion.
   - Summary results for saved note versions are cached and invalidated when the source, provider, or model changes. Draft summaries are not persisted.
   - Gemini and OpenRouter are selectable providers. Configure the matching API key and provider in the environment; the OpenRouter default is `baidu/ernie-5.5-flash-preview:free`.
-  - AI calls are synchronous, non-streaming requests. Note content and prompts are sent to the configured AI provider. Requests are limited to 10 per minute per user, with bounded note, selection, and conversation context.
+  - Single-note AI calls are synchronous, non-streaming requests. Note content and prompts are sent to the configured AI provider. Requests are limited to 10 per minute per user, with bounded note, selection, and conversation context.
+- **Ask your notes (optional)**:
+  - Choose **Ask your notes** or press Ctrl/Cmd + J anywhere in the workspace to open the drawer. Expand it into the workspace with your draft, or open `/chat/` directly. On the chat page the shortcut focuses the question field.
+  - Filter by saved pages, matching tags or starred pages. Applying different filters to an existing conversation starts a new chat. Open **History** to revisit saved chats.
+  - The assistant combines full-text and semantic results and links answers to their sources. Small explicit selections use the full cleaned text. Questions and answers persist until the thread or account is deleted.
+  - Indexing and multi-note answers run in Celery. The browser polls for completion, so you can reopen a conversation during generation.
 - **Image Support & Direct Object Storage**:
   - Direct presigned uploads to Cloudflare R2 (or any S3-compatible store) — images upload straight from the browser to the bucket without choking the Django server.
   - Upload records track pending and completed uploads; note saves reconcile attachments referenced in Markdown.
-  - Deleting a note deletes its attachment records and associated objects from storage.
+  - Permanent deletion removes attachment records. Storage cleanup runs after commit so rolled-back deletes keep their files. If storage fails, Celery retries deletion while the key remains unreferenced. Monitor worker and queue failures because the database deletion has already committed.
+  - Confirming the same upload twice is safe. Confirmed files that never make it into a saved page follow the orphan retention policy.
 - **Organization & Tags**:
   - Multi-tag support with instant search and inline tag chips on notes.
   - Dedicated tags management page (create, rename, delete).
   - Star notes for quick access from the dashboard.
 - **Trash & Auto-Purge**:
-  - Soft delete with a 30-day retention window.
+  - Soft delete with a 30-day retention window. Creating and trashing pages require POST. Permanent deletion is available only in the bin.
   - Restore notes or empty trash manually at any time.
   - Celery background jobs purge expired notes and orphaned attachments, and reconcile stale pending uploads.
 - **Background Jobs (Celery & Celery Beat)**:
@@ -49,9 +55,9 @@ working with a note.
   - `sweep_stale_pending_attachments`: Checks uploads stuck at pending against R2 with `head_object` after 24 hours to heal or delete them.
 - **Search & Filtering**:
   - Search by query, filter by tags, starred status, and date ranges.
-  - Supports PostgreSQL full-text search (GIN-indexed search vector) with fallback search for SQLite.
+  - PostgreSQL full-text search (GIN-indexed search vector).
 - **UI & Experience**:
-  - Multiple custom DaisyUI light/dark theme pairs. The active pair is `moss` and `moss-dusk`; change the pair in `notes/templates/notes/base.html`.
+  - One light/dark pair covers the public pages, sign-in, sign-up and workspace. [Choose a theme pair](#choose-a-theme-pair) in Django settings.
   - Mobile bottom navigation dock and keyboard shortcuts modal (`?`).
   - HTMX toast notifications for async feedback.
 - **Authentication**:
@@ -63,7 +69,7 @@ working with a note.
 
 1. **Python**: Python 3.13 or higher.
 2. **Node.js and npm**: Required to build or watch Tailwind CSS.
-3. **Database**: PostgreSQL is recommended; SQLite can be used for local development.
+3. **Database**: PostgreSQL with the `pgvector` extension enabled is required (both locally and in production).
 4. **Redis and RabbitMQ**: Optional if you are not running background jobs locally. Redis can be omitted with `DEBUG=True`; Celery tasks require a RabbitMQ broker, and Redis is used for Celery results when configured.
 
 ### 1. Clone the Repository
@@ -94,15 +100,13 @@ pip install .
 Create a `.env` file in the project root:
 
 ```bash
-cp .env.example .env
+cp .env.example .env    # On PowerShell use: Copy-Item .env.example .env
 ```
-
-On PowerShell, use `Copy-Item .env.example .env`.
 
 Open `.env` and set values for your setup:
 - `DEBUG=True`
 - `DJANGO_SECRET_KEY`: Set any random string for development.
-- `DATABASE_URL`: `postgres://user:password@localhost:5432/pageyard_db`, or `sqlite:///db.sqlite3` for SQLite.
+- `DATABASE_URL`: `postgres://user:password@localhost:5432/pageyard_db`
 - `REDIS_URL`: `redis://127.0.0.1:6379/0` (or an Upstash Redis URL). It can be omitted for local development with `DEBUG=True`.
 - `RABBITMQ_URL`: `amqp://guest:guest@localhost:5672//` (or a CloudAMQP URL) if running Celery. In local debug mode, the app defaults to a local RabbitMQ URL.
 - `R2_*` / `AWS_*`: Provide your S3-compatible storage settings to use image uploads. The settings module expects these variables to be present.
@@ -126,6 +130,69 @@ OPENROUTER_API_KEY=your-openrouter-api-key
 explicitly, use a model ID supported by that provider. `AI_TIMEOUT_SECONDS`
 defaults to 50 seconds; keep it lower than the web server and proxy timeouts.
 The AI assistant sends note content to the selected external provider.
+
+#### Enable multi-note chat
+
+Global chat and automatic embedding are disabled by default. The single-note
+assistant is independent. Users can turn both assistants and background indexing
+off under Profile & Settings. The account preference defaults to on for new and
+existing users and cannot override the deployment switch. Opting out keeps saved
+chats, summaries and indexes. Backfill skips opted-out users. Re-enabling AI queues
+missing and stale pages when global chat is available.
+
+Before enabling chat, install the PostgreSQL server
+extension files for pgvector and follow the migration step below. Migration 0004
+enables `vector` and 0005 creates the chat and index tables. Migration 0006
+removes the unused HNSW index, note centroids, stored embedding input text,
+and stored character counts. It preserves chunk embeddings and full-text
+indexes. Stop old indexing workers before migrating and restart them with the
+updated code. If the migration role cannot create extensions, have the database
+administrator enable `vector` first. Configure RabbitMQ and start a Celery
+worker as described below.
+
+Use the same settings in the web and worker processes. Set a generation
+provider as above and supply `GEMINI_API_KEY` or a dedicated `EMBEDDING_API_KEY`.
+
+```dotenv
+RAG_ENABLED=True
+EMBEDDING_PROVIDER=gemini
+EMBEDDING_MODEL=gemini-embedding-2
+EMBEDDING_DIMENSIONS=768
+EMBEDDING_BATCH_SIZE=16
+EMBEDDING_TIMEOUT_SECONDS=15
+RAG_TIMEOUT_SECONDS=90
+```
+
+Gemini Embedding 2 receives one Content object per text with question-answering
+and document prefixes. The adapter also supports `gemini-embedding-001` with
+retrieval task types. Generation can use a different provider. Review the privacy
+notice before enabling indexing. It sends saved text, titles and tags to the
+embedding service on edits and backfill, including pages outside chat filters.
+Questions, relevant text and recent exchanges may go to external services.
+Deleting a page removes its chunks. Saved chat answers may retain quoted text.
+
+Restart web and worker processes after configuration changes. Test on a
+synthetic account first. To index existing pages for one account, run:
+
+```bash
+uv run python manage.py backfill_note_embeddings --user reader@example.org
+```
+
+Omitting `--user` includes all users. Use `--sync` to process directly or
+`--force` to regenerate unchanged embeddings. Run the command again to recover
+missed queue submissions and failed jobs. Inspect Note index states in admin.
+Switching embedding models requires backfill even when dimensions match.
+Vector columns are fixed at 768. A dimension change requires a schema migration,
+a settings change and rebuilding the index. Bump CHUNKER_VERSION when changing
+the embedded input format.
+
+Explicit scopes below 25,000 cleaned characters bypass retrieval when within
+the prompt and read limits. Other queries use weighted PostgreSQL full-text
+search and exact cosine distance over eligible chunks, combined by reciprocal
+rank fusion. Approximate HNSW ranking is deferred pending filtered recall tests.
+A failed query embedding falls back to keywords. Chat generation accepts
+a timeout of 1–120 seconds. Stalled turns become retryable after five minutes
+when the thread is checked. Use HTTPS or localhost for browser request IDs.
 
 #### Cloudflare R2 CORS Configuration
 
@@ -181,6 +248,30 @@ For production minified build:
 ```bash
 npm run build-css
 ```
+
+#### Choose a theme pair
+
+Change only `PAGEYARD_THEME` in `core/settings.py`. For example, setting
+`PAGEYARD_THEME = "sandstone"` selects `sandstone` and `sandstone-dusk`.
+The other built-in choices are `moss`, `pageyard`, `slate-ink` and `nightfall`.
+Restart Django after changing the setting. All five pairs are already compiled.
+The toggle remembers light or dark in this browser, even after switching pairs.
+New visitors start with the system preference.
+
+To add a pair, define the base name and its `-dusk` variant in `input.css`,
+rebuild the stylesheet and select the base name in settings.
+
+#### Landing page
+
+The interactive examples use sample text in `notes/templates/notes/home_page.html`.
+They make no AI requests. The sample photo in `static/images/pumori.jpg` is
+[Pumori, Nepal, Asia](https://commons.wikimedia.org/wiki/File:Pumori,_Nepal,_Asia.jpg)
+by Vyacheslav Argenberg, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The page crops it with CSS. Update the alt text and footer credit if replacing it.
+
+[Hallmark](https://github.com/Nutlope/hallmark) is optional design tooling.
+To install it locally in another checkout, run `npx skills add Nutlope/hallmark --skill hallmark -a codex`
+from the repository root. The project ignores `.agents/` and `skills-lock.json`.
 
 ### 6. Run the Development Server
 
@@ -245,6 +336,7 @@ PageYard/
 ├── notes/                  # Main notes application
 │   ├── ai/                 # AI prompts, forms, services, views, and provider adapters
 │   │   └── providers/       # Provider interface, Gemini, and OpenRouter
+│   ├── rag/                # Embeddings, indexing, retrieval and saved multi-note chat
 │   ├── constants.py        # Retention periods and pagination constants
 │   ├── forms.py            # Forms for Note and Tag models
 │   ├── models.py           # Note, Tag, NoteAttachment, and AIArtifact models
@@ -269,6 +361,13 @@ PageYard/
 ```
 
 ## Tests
+
+The integration tests in `notes.tests.test_chat_postgres` and `notes.tests.test_pages` require a disposable
+PostgreSQL test database with pgvector available. For database-free checks run:
+
+```bash
+uv run python manage.py test notes.tests.test_ai notes.tests.test_attachments notes.tests.test_rag_phase2 notes.tests.test_chat
+```
 
 Run the Django tests with:
 

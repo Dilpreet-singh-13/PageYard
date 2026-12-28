@@ -66,7 +66,7 @@
             {% include 'notes/partials/partial_star_button.html' with note=note %}
           </div>
 
-          {% include 'notes/partials/note_ai_trigger.html' %}
+          {% if user.ai_enabled %}{% include 'notes/partials/note_ai_trigger.html' %}{% endif %}
 
           <a href="{% url 'notes:note_edit_page' note.id %}"
              class="btn btn-primary btn-sm rounded-lg text-primary-content text-xs font-semibold gap-1.5 shadow-xs border-0">
@@ -77,7 +77,7 @@
           </a>
 
           <div class="dropdown dropdown-end">
-            <div tabindex="0" role="button" class="btn btn-ghost btn-square btn-sm rounded-lg text-base-content/60 hover:text-base-content">
+            <div tabindex="0" role="button" aria-label="Page actions" class="btn btn-ghost btn-square btn-sm rounded-lg text-base-content/60 hover:text-base-content">
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-4">
                 <path d="M10 3a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM10 8.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM11.5 15.5a1.5 1.5 0 1 0-3 0 1.5 1.5 0 0 0 3 0Z" />
               </svg>

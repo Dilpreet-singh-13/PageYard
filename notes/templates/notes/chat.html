@@ -1,0 +1,8 @@
+{% extends 'notes/dashboard_base.html' %}
+{% block title %}Ask your notes · PageYard{% endblock %}
+{% block workspace %}
+<main id="main-content" tabindex="-1" class="min-h-0 min-w-0 flex-1 pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0">
+    {% include 'notes/partials/brain_chat.html' %}
+</main>
+{% endblock %}
+{% block chat_drawer %}{% endblock %}

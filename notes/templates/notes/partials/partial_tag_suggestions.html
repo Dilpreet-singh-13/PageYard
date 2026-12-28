@@ -14,7 +14,7 @@
     <li>
         <button type="button"
                 hx-post="{% url 'notes:note_tag_add_page' note.id %}"
-                hx-vals='{"tag_name": "{{ query }}"}'
+                hx-vals='{"tag_name": "{{ query|escapejs }}"}'
                 hx-target="#note-tags-{{ note.id }}"
                 hx-swap="outerHTML"
                 class="w-full text-left px-3 py-2 text-sm text-primary font-semibold hover:bg-primary/10 truncate">

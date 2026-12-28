@@ -1,23 +1,24 @@
 import json
-from django.http import HttpResponse
 from pathlib import Path
-from .models import NoteAttachment
+
 from botocore.exceptions import ClientError
 from django.conf import settings
+from django.db import transaction
+from django.http import HttpResponse
+
+from .models import Note, NoteAttachment
 from .storage import get_r2_client
 
 
 def _str_to_bool(val) -> bool:
     if val is None:
         return False
-    return True if val.lower() in ("1", "true", "yes", "on", "y") else False
+    return val.lower() in ("1", "true", "yes", "on", "y")
 
 
 def htmx_toast(message, level="error", status=422):
     """Return an empty HTMX response that triggers a client-side toast."""
     response = HttpResponse(status=status)
-    # HX-trigger sends both camelCase and kebab-case events and alpine listens to lowercase events by
-    # default hence why we wrote show-toast instead of showToast
     response["HX-Trigger"] = json.dumps(
         {"showToast": {"message": message, "level": level}}
     )
@@ -67,7 +68,24 @@ def _r2_object_exists(key: str) -> bool:
         raise  # auth/network errors shouldn't be silently treated as "missing"
 
 
-# Unused right now
-# def escape_markdown_text(text: str) -> str:
-#     """Escape characters that would break markdown image alt-text syntax."""
-#     return text.replace("[", "\\[").replace("]", "\\]")
+def reconcile_pending(attachment, *, delete_missing=False):
+    """Check storage outside locks, then reconcile against the latest saved text."""
+    exists = _r2_object_exists(attachment.file.name)
+    with transaction.atomic():
+        note = Note.objects.select_for_update().filter(pk=attachment.note_id).first()
+        if not note:
+            return "gone"
+        current = note.attachments.select_for_update().filter(pk=attachment.pk).first()
+        if not current:
+            return "gone"
+        if current.status != NoteAttachment.UploadStatus.PENDING:
+            return "complete"
+        if not exists:
+            if delete_missing:
+                current.delete()
+                return "deleted"
+            return "missing"
+        current.status = NoteAttachment.UploadStatus.COMPLETE
+        current.save(update_fields=["status"])
+        note.sync_attachments()
+        return "healed"

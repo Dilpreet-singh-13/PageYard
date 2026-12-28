@@ -1,0 +1,155 @@
+/* Hallmark · shape: Workbench · genre: playful · theme: brand · redesign: full
+ * paper: base-100 · accent: primary · display: Fraunces · body: Manrope · hero: Stage · nav: edge · footer: mast · signature: a field notebook with a live Markdown checklist
+ * axes: moss/serif/evergreen · posture: restrained · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H5 E4 S4 R4 V4 · weakest: specificity, show the checked tasks in the Markdown source. */
+:root {
+    --yard-line: color-mix(in oklab, var(--color-base-content) 50%, var(--color-base-100));
+    --yard-paper: color-mix(in oklab, var(--color-primary) 7%, var(--color-base-100));
+    --yard-sheet: color-mix(in oklab, var(--color-primary) 30%, var(--color-base-100));
+    --yard-shadow: color-mix(in oklab, var(--color-neutral) 16%, transparent);
+    --yard-gutter: clamp(1rem, 4.4vw, 3.5rem);
+    --yard-gap: clamp(2rem, 5vw, 5rem);
+}
+html, body { overflow-x: clip; }
+html { scroll-padding-top: 4rem; scrollbar-color: var(--yard-line) var(--color-base-100); }
+body { caret-color: var(--color-primary); }
+main p { text-wrap: pretty; }
+main button, header .btn { min-height: 2.75rem; }
+main .btn-circle, header .btn-circle { min-width: 2.75rem; }
+.yard-questions details:not([open]) .collapse-content { display: none; }
+.yard-questions a { white-space: nowrap; }
+@media (max-width: 23rem) {
+    header .navbar-end { gap: 0; }
+    header .navbar-start span { font-size: 1.125rem; }
+}
+:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+button:active:enabled, .yard-action:active { transform: translateY(1px); }
+.yard-width {
+    width: 100%;
+    max-width: 80rem;
+    padding-inline: var(--yard-gutter);
+    margin-inline: auto;
+}
+.yard-intro { background: var(--yard-paper); }
+.yard-opening {
+    min-height: min(calc(100svh - 4.1rem), 60rem);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--yard-gap);
+    padding-block: 4.5rem;
+}
+main :is(h1, h2, h3) {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -.04em;
+    line-height: 1.04;
+    overflow-wrap: break-word;
+    min-width: 0;
+    text-wrap: balance;
+}
+.yard-opening h1 { font-size: clamp(3.5rem, 6.35vw, 5.2rem); }
+.yard-opening h1 + p {
+    margin-top: 1.5rem;
+    font-size: clamp(1.125rem, 1.6vw, 1.375rem);
+    max-width: 34ch;
+    line-height: 1.55;
+}
+.yard-action { min-height: 3.25rem; padding-inline: 1.5rem; font-size: 1rem; font-weight: 600; }
+.field-notebook {
+    position: relative;
+    isolation: isolate;
+    padding: clamp(1rem, 2.5vw, 2rem);
+    min-height: clamp(33rem, 63svh, 39rem);
+    margin-inline: 1rem;
+}
+.field-notebook::before, .field-notebook::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 1.25rem;
+    z-index: -1;
+    background: var(--color-base-100);
+    box-shadow: 0 12px 28px var(--yard-shadow);
+}
+.field-notebook::before {
+    background: var(--yard-sheet);
+    transform: rotate(-5deg);
+    box-shadow: -9px 6px var(--color-primary);
+}
+.field-notebook::after { border: 1px solid var(--color-base-300); }
+.field-notebook img {
+    width: 100%;
+    height: clamp(10.5rem, 22svh, 14.5rem);
+    object-fit: cover;
+    object-position: 50% 14%;
+    border-radius: var(--radius-field);
+}
+.field-title { font-size: clamp(1.75rem, 2.85vw, 2.5rem); margin-block: 1.25rem; }
+.note-switch { display: flex; gap: .25rem; font-size: .875rem; font-weight: 600; }
+.note-switch button { padding: .5rem .8rem; border-radius: var(--radius-field); cursor: pointer; }
+.note-switch button:hover { background: var(--color-base-200); }
+.note-switch button[aria-pressed="true"] { background: var(--yard-paper); color: var(--color-primary); }
+.sample-star { color: var(--color-secondary); }
+.field-notebook label { display: flex; align-items: center; gap: .7rem; cursor: pointer; }
+.field-notebook input { border-color: var(--color-primary); }
+.field-notebook input:checked + span { text-decoration: line-through; opacity: .72; }
+@media (max-width: 59.99rem) {
+    .yard-opening { grid-template-columns: minmax(0, 1fr); max-width: 40rem; padding-block: 3rem 4rem; gap: 3.5rem; }
+    .yard-opening h1 { font-size: clamp(2.65rem, 12.2vw, 4.75rem); }
+    .field-notebook { min-height: 30rem; margin-inline: .5rem; }
+    .field-notebook::before { transform: rotate(-2.5deg); }
+    .note-switch button { padding-inline: .55rem; }
+}
+@media (max-width: 23rem) {
+    .yard-action { padding-inline: .9rem; }
+    .note-switch button { padding-inline: .35rem; font-size: .8125rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    button:active:enabled, .yard-action:active { transform: none; }
+}
+
+.yard-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--yard-gap);
+    align-items: center;
+    padding-block: clamp(4rem, 8vw, 7.5rem);
+}
+.yard-pair h2, .yard-close h2 { font-size: clamp(2.5rem, 4.6vw, 4rem); }
+.yard-copy p { font-size: 1.125rem; max-width: 45ch; margin-top: 1.25rem; line-height: 1.65; }
+.sample-search { padding: clamp(1.25rem, 3vw, 2.75rem); border-radius: var(--radius-box); background: var(--color-base-200); }
+.sample-search input { border-color: var(--yard-line); font-size: 1rem; }
+.sample-search button { background: var(--color-base-100); }
+.sample-search button:hover { background: var(--yard-sheet); }
+.yard-band { background: var(--color-primary); color: var(--color-primary-content); }
+.sample-answer {
+    display: grid;
+    gap: 1.5rem;
+    padding-left: var(--yard-gap);
+    border-inline-start: 1px solid currentColor;
+    font-size: 1.125rem;
+    line-height: 1.65;
+}
+.sample-answer figcaption { font-size: .9375rem; font-weight: 600; }
+.sample-answer a:focus-visible { outline-color: currentColor; }
+.sample-question {
+    background: var(--color-primary-content);
+    color: var(--color-primary);
+    padding: 1rem 1.25rem;
+    border-radius: var(--radius-box) var(--radius-box) .125rem var(--radius-box);
+    justify-self: end;
+    font-weight: 600;
+}
+.sample-answer blockquote { font-family: var(--font-display); font-size: clamp(1.6rem, 2.2vw, 2rem); line-height: 1.3; }
+.yard-questions details { border-radius: 0; border-bottom: 1px solid var(--color-base-300); }
+.yard-questions summary { padding-block: 1.375rem; font-size: 1.125rem; font-weight: 600; }
+.yard-questions summary:focus-visible { outline-offset: -3px; }
+.yard-questions .collapse-content { line-height: 1.65; }
+.yard-close { background: var(--yard-paper); padding-block: clamp(3rem, 6vw, 5rem); }
+@media (max-width: 59.99rem) {
+    .yard-pair { grid-template-columns: minmax(0, 1fr); max-width: 40rem; }
+    .sample-search { order: 1; }
+    .sample-answer { padding: 0; border: none; }
+}

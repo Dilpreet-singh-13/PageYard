@@ -18,7 +18,7 @@ dependencies = [
     "django-storages>=1.14.6",
     "django-widget-tweaks>=1.5.1",
     "dotenv>=0.9.9",
-    "google-genai>=3.6.1",
+    "google-genai>=3.8.0",
     "httpx2>=2.16.2",
     "grok>=6.2",
     "gunicorn>=25.1.0",
@@ -30,4 +30,5 @@ dependencies = [
     "pymdown-extensions>=11.0.1",
     "slippers>=0.6.2",
     "whitenoise>=6.12.0",
+    "pgvector>=0.5.1",
 ]

@@ -1,0 +1,15 @@
+{% extends "allauth/layouts/base.html" %}
+
+{% block extra_head %}
+    {% include 'notes/partials/_theme_init.html' %}
+    {{ block.super }}
+    {% include 'notes/partials/_ui_assets.html' %}
+{% endblock %}
+
+{% block body %}
+    <header x-data class="flex items-center justify-between max-w-6xl mx-auto p-5">
+        <a href="{% url 'notes:home' %}" class="font-display text-2xl font-semibold">Page<span class="text-primary">Yard</span></a>
+        {% include 'notes/partials/_theme_toggle.html' %}
+    </header>
+    {{ block.super }}
+{% endblock %}

@@ -1,0 +1,2 @@
+# allauth_ui registers the form tags. PageYard supplies its container.
+components: {}

@@ -51,7 +51,7 @@
            type="text"
            name="title"
            form="note_form"
-           value="{{ note.title }}"
+           value="{{ form.title.value }}" maxlength="256" required aria-label="Page title"
            placeholder="Untitled Note"
            class="font-display w-full bg-transparent border-0 p-0 text-base sm:text-3xl md:text-4xl font-bold tracking-tight text-base-content placeholder:text-base-content/25 focus:outline-hidden" />
   </div>
@@ -63,7 +63,7 @@
     </div>
 
     {% if not note.is_trashed %}
-      {% include 'notes/partials/note_ai_trigger.html' %}
+      {% if user.ai_enabled %}{% include 'notes/partials/note_ai_trigger.html' %}{% endif %}
     {% endif %}
 
     <a href="{% url 'notes:note_detail_page' note.id %}"
@@ -116,11 +116,11 @@
 </div>
 
 {# Editor Textarea #}
-<textarea id="new_note_body"
+<textarea id="new_note_body" aria-label="Page Markdown"
           form="note_form"
           name="raw_content"
           data-upload-url="{% url 'notes:note_attachment_presign' note.id %}"
-          placeholder="Start typing your thoughts in markdown...">{{ note.raw_content }}</textarea>
+          placeholder="Start typing your thoughts in markdown...">{{ form.raw_content.value|default_if_none:"" }}</textarea>
 {% endblock note_body %}
 
 

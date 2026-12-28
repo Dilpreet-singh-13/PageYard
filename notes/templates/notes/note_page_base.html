@@ -42,14 +42,14 @@
 
 </div>
 
-{% if not note.is_trashed %}
+{% if user.ai_enabled and not note.is_trashed %}
   {% include 'notes/partials/note_ai_assistant.html' %}
 {% endif %}
 {% endblock main %}
 
 {% block scripts %}
   {{ block.super }}
-  {% if not note.is_trashed %}
+  {% if user.ai_enabled and not note.is_trashed %}
     <script src="{% static 'js/note-ai.js' %}"></script>
   {% endif %}
 {% endblock scripts %}

@@ -5,12 +5,20 @@
 
 <dialog id="keyboard_shortcuts_modal"
         class="modal"
-        data-search-url="{% url 'notes:notes_search_page' %}"
-        data-new-note-url="{% url 'notes:new_note_page' %}">
+        data-search-url="{% url 'notes:notes_search_page' %}">
     <div class="modal-box rounded-box max-w-md border border-base-200/80 shadow-2xl p-6">
         <h3 class="font-display text-lg font-bold text-base-content mb-4">Keyboard Shortcuts</h3>
 
         <div class="flex flex-col gap-3">
+            {% if rag_enabled %}
+            <div class="flex items-center justify-between py-1.5">
+                <span class="text-sm text-base-content/70">Ask your notes</span>
+                <div class="flex gap-1">
+                    <kbd class="kbd kbd-sm">Ctrl / ⌘</kbd>
+                    <kbd class="kbd kbd-sm">J</kbd>
+                </div>
+            </div>
+            {% endif %}
             <div class="flex items-center justify-between py-1.5">
                 <span class="text-sm text-base-content/70">Open this help</span>
                 <div class="flex gap-1">

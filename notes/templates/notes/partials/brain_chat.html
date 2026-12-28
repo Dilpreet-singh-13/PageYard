@@ -1,0 +1,142 @@
+{% load static %}
+<script src="{% static 'js/brain-chat.js' %}"></script>
+<section x-data="brainChat" data-id="{{ thread_id|default:'' }}" data-home="{% url 'notes:chat' %}"
+         data-history="{% url 'notes:chat_history' %}" data-options="{% url 'notes:chat_options' %}"
+         data-ask="{% url 'notes:chat_ask' %}" data-drawer="{{ compact|yesno:'yes,no,no' }}"
+         data-status="{% url 'notes:chat_status' '00000000-0000-0000-0000-000000000000' %}"
+         data-delete="{% url 'notes:chat_delete' '00000000-0000-0000-0000-000000000000' %}"
+         data-owner="{{ request.user.pk }}" @open-chat.window="openChat()"
+         @keydown.escape="if (panel) { $event.preventDefault(); $event.stopPropagation(); closePanel() }"
+         class="relative h-full min-w-0 text-base-content bg-base-100 overflow-hidden" aria-label="Ask your notes">
+    <div class="flex flex-col h-full" :inert="!!panel">
+        <header class="flex items-center gap-0.5 px-2 sm:px-4 py-2.5 border-b border-base-200">
+            <h1 class="flex-1 min-w-0 pl-2 truncate font-display font-semibold text-base sm:text-lg"
+                :title="title" x-text="title">Ask your notes</h1>
+            <button class="btn btn-ghost btn-sm px-2 font-medium" title="Chat history" aria-label="Chat history"
+                    x-ref="historyButton" aria-controls="chat-history" :aria-expanded="panel === 'history'"
+                    @click="showPanel('history')" :disabled="sending || loading">
+                <svg class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 4v5h5M3.6 9a9 9 0 1 1 .3 7M12 7v5l3 2"/>
+                </svg>
+                <span class="hidden sm:inline">History</span>
+            </button>
+            <button class="btn btn-ghost btn-sm px-2 font-medium" title="New chat" aria-label="New chat"
+                    @click="start()" :disabled="sending || loading">
+                <svg class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" d="M12 5v14M5 12h14"/>
+                </svg>
+                <span class="hidden sm:inline">New chat</span>
+            </button>
+            {% if compact %}
+            <span class="mx-1 h-5 border-l border-base-300"></span>
+            <a class="btn btn-sm btn-square btn-ghost aria-disabled:opacity-50" :href="threadUrl()" @click="expand($event)" :aria-disabled="loading || sending"
+               title="Open in workspace" aria-label="Open in workspace">
+                <svg class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M14 4h6v6m0-6-7 7m-3 9H4v-6m0 6 7-7"/>
+                </svg>
+            </a>
+            <button class="btn btn-sm btn-square btn-ghost" title="Close chat" aria-label="Close chat" @click="$el.closest('dialog').close()">
+                <svg class="size-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" d="m6 6 12 12M18 6 6 18"/>
+                </svg>
+            </button>
+            {% endif %}
+        </header>
+        <div class="flex-1 min-h-0 overflow-y-auto scrollbar-subtle px-5" role="log" aria-label="Conversation" x-ref="log">
+            <div class="max-w-3xl mx-auto flex flex-col min-h-full py-6 gap-5 sm:px-5" :class="!messages.length && 'justify-center'">
+                <span x-cloak x-show="loading && !messages.length" class="loading loading-dots self-center" role="status" aria-label="Loading chat"></span>
+                <div x-cloak x-show="!messages.length && !loading && !error" class="w-full max-w-md mx-auto text-center">
+                    <svg class="mx-auto text-primary mb-4 w-16" viewBox="0 0 72 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+                        <path fill="currentColor" opacity=".12" d="M5 23q16-5 31 5 15-10 31-5v33q-16-5-31 2-15-7-31-2z"/>
+                        <path d="M10 19q15-2 26 7 11-9 26-7v30q-15-2-26 6-11-8-26-6zM36 26v29M36 5v8m-13-4 4 6m22-6-4 6"/>
+                        <path fill="currentColor" stroke="none" d="M47 20q3-1 8-1v19l-4-3-4 5z"/>
+                    </svg>
+                    <h2 class="font-display text-2xl sm:text-3xl tracking-tight text-balance">What would you like to find?</h2>
+                    <p class="mt-2 text-sm leading-relaxed text-base-content/70 text-balance">Ask a question and follow the sources back to your pages.</p>
+                    <div class="mt-6 max-w-sm mx-auto divide-y divide-base-200 text-sm text-left" x-show="!question.trim()">
+                        <template x-for="prompt in prompts" :key="prompt.text">
+                            <button class="group w-full flex items-center gap-3 px-2 py-3 text-left rounded-field hover:bg-base-200/70"
+                                    @click="question = prompt.text; $refs.question.focus()">
+                                <svg class="size-4.5 shrink-0 text-primary" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" :d="prompt.icon"/>
+                                </svg>
+                                <span class="flex-1" x-text="prompt.text"></span>
+                                <svg class="size-4 shrink-0 text-base-content/45 group-hover:text-primary" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M20 18 5 5m0 11V5h11"/>
+                                </svg>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+                <button x-show="moreMessages" class="btn btn-sm btn-ghost self-center" @click="olderMessages()">Earlier messages</button>
+                <template x-for="(message, index) in messages" :key="message.id">
+                    <article class="min-w-0">
+                        <template x-if="message.role === 'user'">
+                            <div class="chat chat-end"><div class="chat-bubble rounded-2xl before:hidden bg-primary/10 text-base-content whitespace-pre-wrap wrap-anywhere" x-text="message.content"></div></div>
+                        </template>
+                        <template x-if="message.role === 'assistant'">
+                            <div class="space-y-3">
+                                <template x-if="message.status === 'complete'"><div class="prose prose-sm sm:prose-base max-w-none text-base-content wrap-anywhere overflow-x-auto" x-html="message.content"></div></template>
+                                <div x-show="active(message)" role="status" class="text-sm text-primary flex items-center gap-2">
+                                    <span class="loading loading-dots loading-sm"></span>
+                                    <span x-text="message.status === 'queued' ? 'Your question is queued…' : 'Reading your notes…'"></span>
+                                </div>
+                                <div x-show="message.status === 'failed'" class="text-sm">
+                                    Couldn’t finish this answer.
+                                    <button class="btn btn-sm btn-ghost text-primary" :disabled="busy || !index" @click="question = messages[index-1].content; send()">Retry</button>
+                                </div>
+                                <p x-show="message.notice" class="text-sm text-base-content/70" x-text="message.notice"></p>
+                                <div class="flex flex-wrap items-center gap-2" x-show="message.citations?.length">
+                                    <span class="text-xs font-semibold text-base-content/70">Sources</span>
+                                    <template x-for="source in message.citations" :key="source.number">
+                                        <a :href="source.url" class="max-w-full truncate rounded-field px-2 py-1 bg-primary/10 text-primary text-xs font-medium hover:underline"
+                                           x-text="'[' + source.number + '] ' + source.title"></a>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+                    </article>
+                </template>
+            </div>
+        </div>
+        <div class="w-full max-w-3xl mx-auto px-3 sm:px-5 pt-2 pb-2">
+            <p role="alert" class="text-error text-sm mb-2" x-show="error" x-cloak>
+                <span x-text="error"></span>
+                <button class="underline" @click="load(id)">Refresh</button>
+            </p>
+            <form class="border border-base-300 rounded-2xl p-2 shadow-sm focus-within:border-primary/65 focus-within:ring-2 focus-within:ring-primary/10" @submit.prevent="send()">
+                {% csrf_token %}
+                <textarea x-ref="question" maxlength="2000" rows="2" x-model="question" aria-label="Question" placeholder="Ask your notes…"
+                          @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); send() }"
+                          class="textarea textarea-ghost block min-h-0 h-16 [@media(max-height:440px)]:h-10 text-base w-full resize-none focus:outline-none focus:bg-transparent"></textarea>
+                <div class="flex items-center justify-between gap-2">
+                    <button type="button" class="btn btn-ghost btn-sm min-w-0 px-2 text-primary bg-primary/5 font-medium"
+                            x-ref="sourcesButton" aria-controls="chat-sources" :aria-expanded="panel === 'sources'"
+                            :disabled="sending || loading" @click="pick()" title="Choose sources">
+                        <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 7h8m4 0h4M4 17h4m4 0h8"/><circle cx="14" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>
+                        </svg>
+                        <span class="truncate" x-text="summary">All pages</span>
+                        <svg class="size-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg>
+                    </button>
+                    <button type="submit" class="btn btn-primary btn-circle btn-sm size-9" aria-label="Send question" title="Send question"
+                            :disabled="busy || loading || !question.trim()">
+                        <span x-show="sending" class="loading loading-spinner loading-xs"></span>
+                        <svg x-show="!sending" class="size-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 19V5m-6 6 6-6 6 6"/>
+                        </svg>
+                    </button>
+                </div>
+            </form>
+            <button class="flex items-center justify-center gap-1.5 mx-auto mt-1 min-h-8 text-xs text-base-content/70 hover:text-primary hover:underline"
+                    x-ref="infoButton" @click="showPanel('info')" :aria-expanded="panel === 'info'" aria-controls="chat-info" title="AI and privacy">
+                <svg class="size-3.5 shrink-0" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 11v5m0-9v.5"/>
+                </svg>
+                <span x-show="incomplete">Some pages aren’t indexed yet.</span>
+                <span class="underline underline-offset-2" x-text="incomplete ? 'Learn more' : 'AI and privacy'"></span>
+            </button>
+        </div>
+    </div>
+    {% include 'notes/partials/chat_panels.html' %}
+</section>

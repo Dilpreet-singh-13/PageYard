@@ -7,7 +7,10 @@ document.addEventListener("alpine:init", () => {
         current: root.dataset.theme,
         toggle() {
             this.current = this.current === this.dark ? this.light : this.dark;
-            localStorage.setItem("pageyard-theme", this.current);
+            root.dataset.theme = this.current;
+            try {
+                localStorage.setItem("pageyard-theme", this.isDark ? "dark" : "light");
+            } catch { /* Keep the selection for this page when storage is blocked. */ }
         },
         get isDark() {
             return this.current === this.dark;

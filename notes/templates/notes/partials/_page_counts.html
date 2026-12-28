@@ -1,0 +1,11 @@
+<nav aria-label="Page shortcuts"
+     class="grid {% if show_starred %}grid-cols-3{% else %}grid-cols-2{% endif %} rounded-box bg-base-100 border border-base-300/80 divide-x divide-base-300/80">
+    {% url 'notes:all_notes_view' as pages_url %}
+    {% url 'notes:tag_list_page' as tags_url %}
+    {% include 'notes/partials/_stat_card.html' with url=pages_url stat_label="Pages" stat_value=note_count only %}
+    {% if show_starred %}
+        {% url 'notes:notes_search_page' as search_url %}
+        {% include 'notes/partials/_stat_card.html' with url=search_url|add:"?is_starred=true" stat_label="Starred" stat_value=starred_count only %}
+    {% endif %}
+    {% include 'notes/partials/_stat_card.html' with url=tags_url stat_label="Tags" stat_value=tag_count only %}
+</nav>

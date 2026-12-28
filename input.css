@@ -2,8 +2,7 @@
 
 @plugin "@tailwindcss/typography";
 
-/* Edit data-theme-light and data-theme-dark in notes/templates/notes/base.html
-   to activate one of the light/dark pairs defined below. */
+/* PAGEYARD_THEME in core/settings.py selects a pair. */
 @plugin "daisyui" {
   themes: false;
 }
@@ -405,4 +404,19 @@
 @utility scrollbar-subtle {
   scrollbar-width: thin;
   scrollbar-color: var(--color-base-300) transparent;
+}
+@layer base {
+  [x-cloak] { display: none !important; }
+  :focus-visible, .swap:has(:focus-visible) {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      scroll-behavior: auto !important;
+      transition-duration: 0s !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+    }
+  }
 }

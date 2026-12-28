@@ -6,8 +6,8 @@
 <main class="max-w-3xl mx-auto w-full px-4 py-8 md:py-12 space-y-8 flex-grow">
 
     <div>
-        <h1 class="text-3xl md:text-4xl font-extrabold tracking-tight text-base-content">Privacy Policy</h1>
-        <p class="text-base-content/60 mt-2 text-sm md:text-base">Last updated: April 05, 2026</p>
+        <h1 class="font-display text-3xl md:text-4xl font-semibold tracking-tight text-base-content">Privacy Policy</h1>
+        <p class="text-base-content/60 mt-2 text-sm md:text-base">Last updated: December 23, 2026</p>
     </div>
 
     <div class="card bg-base-100 rounded-box shadow-sm border border-base-200/80">
@@ -21,7 +21,7 @@
                         <li>Your email address</li>
                         <li>Your name (if provided by Google)</li>
                     </ul>
-                    <p>We do not collect passwords or any sensitive personal data.</p>
+                    <p>We store the notes, tags, uploads and saved chats you create.</p>
                 </div>
             </div>
 
@@ -31,7 +31,7 @@
                     <p>We use your information only to:</p>
                     <ul class="list-disc list-inside space-y-1 ml-2 font-medium">
                         <li>Authenticate you and create your account</li>
-                        <li>Allow you to log in and use the website</li>
+                        <li>Provide note storage, search and optional AI features</li>
                     </ul>
                     <p>We do not use your data for marketing or advertising.</p>
                 </div>
@@ -47,7 +47,10 @@
             <div>
                 <h2 class="text-xs font-bold border-b border-base-200/50 pb-3 mb-4 uppercase tracking-widest text-base-content/50">Data Sharing</h2>
                 <div class="text-base-content/80 text-sm md:text-base">
-                    <p>We do not sell, trade, or share your personal data with third parties, except as required to operate the login system (Google OAuth).</p>
+                    <p>We do not sell your data. We use storage providers for uploaded files and external AI providers for AI features.</p>
+                    <p class="mt-3">AI features are on by default. You can turn them off in <a class="underline" href="{% url 'accounts:profile' %}">Profile &amp; Settings</a>. This stops new AI requests and background indexing for your account. Requests already sent may finish. Saved chats, summaries and indexes are retained. Turning AI back on resumes indexing when multi-note chat is available.</p>
+                    <p class="mt-3">The note assistant sends your prompts and relevant note or draft text to the configured AI provider. When multi-note chat is enabled, saved note titles, tags and text are sent to the embedding provider in the background, even before you ask a question. Questions may also be sent for embedding. The generation provider receives questions, recent conversation and relevant excerpts or complete selected notes.</p>
+                    <p class="mt-3">Chats are saved until you delete them or your account. A saved answer may still contain quoted text after you change, trash or permanently delete the original note.</p>
                 </div>
             </div>
 
