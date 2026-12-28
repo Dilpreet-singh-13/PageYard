@@ -345,6 +345,9 @@ else:
 # "pageyard:" prefixed keys used by the django-redis caches, without needing a
 # separate Redis database/namespace.
 CELERY_RESULT_BACKEND = REDIS_URL if REDIS_URL else None
+if REDIS_URL and REDIS_URL.startswith("rediss://"):
+    # Celery requires an explicit certificate verification policy for Redis TLS.
+    CELERY_REDIS_BACKEND_USE_SSL = {"ssl_cert_reqs": "required"}
 CELERY_RESULT_BACKEND_TRANSPORT_OPTIONS = {
     "global_keyprefix": "celery_",
 }

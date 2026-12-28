@@ -12,7 +12,7 @@ from notes.models import Note, NoteAttachment
 
 from .constants import STALE_PENDING_ATTACHMENT_HOURS, TRASH_RETENTION_DAYS
 from .rag.embeddings.base import EmbeddingConfigurationError, EmbeddingProviderError
-from .rag.indexing import index_note, is_debounce_token_current
+from .rag.indexing import index_note
 from .utils import reconcile_pending
 
 logger = logging.getLogger(__name__)
@@ -101,14 +101,8 @@ def index_note_task(
     force: bool = False,
 ) -> str:
     """Chunk and embed an active note for RAG retrieval."""
-    if not settings.RAG_ENABLED:
-        return "disabled"
-    if not is_debounce_token_current(note_id, debounce_token):
-        logger.debug("Skipping superseded RAG indexing task for note %s", note_id)
-        return "superseded"
-
     try:
-        outcome = index_note(note_id, force=force)
+        outcome = index_note(note_id, revision=debounce_token, force=force)
     except EmbeddingConfigurationError:
         logger.error(
             "Embedding provider is misconfigured; failed indexing note %s", note_id

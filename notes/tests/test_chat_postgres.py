@@ -11,10 +11,10 @@ from django.urls import reverse
 from django.utils import timezone
 
 from notes.models import ChatMessage, ChatSession, Note, NoteChunk, NoteIndexState, Tag
-from notes.rag.chat import generate_answer
+from notes.rag.chat import generate_answer, retrieve
 from notes.rag.embeddings import EmbeddingProviderError
 from notes.rag.indexing import index_note
-from notes.rag.retrieval import InvalidScope, retrieve, validate_scope
+from notes.rag.retrieval import InvalidScope, validate_scope
 
 VECTOR = [1.0] + [0.0] * 767
 
@@ -37,21 +37,21 @@ class ChatDatabaseTests(TestCase):
         self.private = Note.objects.create(
             created_by=self.other, title="Private", raw_content="Mint"
         )
-        self.service = Mock(
+        self.provider = Mock(
             provider_name="gemini", model_name="gemini-embedding-2", dimensions=768
         )
-        self.service.embed_documents.side_effect = lambda texts, **kwargs: [
+        self.provider.embed_documents.side_effect = lambda texts, **kwargs: [
             VECTOR for _ in texts
         ]
         self.client.force_login(self.user)
 
     def index(self, note):
-        return index_note(note.pk, embedding_service=self.service)
+        return index_note(note.pk, provider=self.provider)
 
     def test_index_lifecycle_and_rollback(self):
         self.assertEqual(self.index(self.note), "indexed")
         self.assertEqual(self.index(self.note), "up_to_date")
-        self.service.embed_documents.assert_called_once()
+        self.provider.embed_documents.assert_called_once()
         tag = Tag.objects.create(created_by=self.user, name="Spring")
         self.note.tags.add(tag)
         self.assertEqual(NoteIndexState.objects.get(note=self.note).status, "pending")
@@ -59,14 +59,14 @@ class ChatDatabaseTests(TestCase):
         tag.name = "Autumn"
         tag.save()
         self.index(self.note)
-        self.assertIn("Autumn", self.note.chunks.get().contextual_text)
+        self.assertIn("Autumn", self.provider.embed_documents.call_args.args[0][0])
         with self.assertRaises(RuntimeError), transaction.atomic():
             self.note.tags.clear()
             raise RuntimeError
         self.assertEqual(NoteIndexState.objects.get(note=self.note).status, "indexed")
         tag.delete()
         self.index(self.note)
-        self.assertNotIn("Autumn", self.note.chunks.get().contextual_text)
+        self.assertNotIn("Autumn", self.provider.embed_documents.call_args.args[0][0])
         self.note.trash()
         self.assertFalse(retrieve(self.user, {}, "Mint").sources)
         self.note.restore()
@@ -78,13 +78,13 @@ class ChatDatabaseTests(TestCase):
         def edit_during_embedding(texts, **kwargs):
             self.note.raw_content = "Basil"
             self.note.save()
-            self.service.embed_documents.side_effect = lambda texts, **kwargs: [
+            self.provider.embed_documents.side_effect = lambda texts, **kwargs: [
                 VECTOR for _ in texts
             ]
             self.index(self.note)
             return [VECTOR for _ in texts]
 
-        self.service.embed_documents.side_effect = edit_during_embedding
+        self.provider.embed_documents.side_effect = edit_during_embedding
         self.assertEqual(self.index(self.note), "superseded")
         self.assertEqual(self.note.chunks.get().content, "Basil")
 
@@ -93,20 +93,24 @@ class ChatDatabaseTests(TestCase):
             self.note.delete()
             return [VECTOR for _ in texts]
 
-        self.service.embed_documents.side_effect = delete_during_embedding
+        self.provider.embed_documents.side_effect = delete_during_embedding
         self.assertEqual(self.index(self.note), "skipped")
         self.assertFalse(NoteChunk.objects.exists())
 
-    @patch("notes.rag.retrieval.EmbeddingService")
+    @patch("notes.rag.retrieval.get_embedding_provider")
     def test_scopes_and_hybrid_search(self, embeddings):
         self.index(self.note)
         self.index(self.private)
         embeddings.return_value.embed_query.return_value = VECTOR
         result = retrieve(self.user, {}, "Mint")
         self.assertEqual([s.note_id for s in result.sources], [str(self.note.pk)])
+        # The mocked query vector matches even without any shared keywords.
+        result = retrieve(self.user, {}, "botanical")
+        self.assertEqual([s.note_id for s in result.sources], [str(self.note.pk)])
         embeddings.return_value.embed_query.side_effect = EmbeddingProviderError(
             "outage"
         )
+        self.assertFalse(retrieve(self.user, {}, "botanical").sources)
         result = retrieve(self.user, {}, "Garden")
         self.assertEqual(result.sources[0].title, "Garden")
         self.assertIn("keyword", result.notice)
@@ -197,7 +201,7 @@ class ChatDatabaseTests(TestCase):
             ChatMessage.objects.get(pk=turn["message_id"]).status, "failed"
         )
         self.assertEqual(self.index(self.note), "skipped")
-        self.service.embed_documents.assert_not_called()
+        self.provider.embed_documents.assert_not_called()
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(url, {"ai_enabled": "on"})
         enqueue.assert_called_once_with(args=[self.user.pk], retry=False)

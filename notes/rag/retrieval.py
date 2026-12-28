@@ -10,12 +10,15 @@ from django.db.models import F
 from django.db.models.functions import Substr
 from pgvector.django import CosineDistance
 
-from notes.models import Note, NoteChunk, NoteIndexState, Tag
+from notes.models import Note, NoteIndexState, Tag
 
 from .chunker import strip_image_links
 from .constants import CHUNKER_VERSION
-from .embeddings import EmbeddingConfigurationError, EmbeddingProviderError
-from .embeddings.service import EmbeddingService
+from .embeddings import (
+    EmbeddingConfigurationError,
+    EmbeddingProviderError,
+    get_embedding_provider,
+)
 
 BYPASS_LIMIT = 25_000
 SOURCE_BUDGET = 28_000
@@ -84,6 +87,10 @@ class Source:
     heading: str = ""
     slug: str = ""
 
+    @property
+    def cost(self):
+        return len(self.title) + len(self.heading) + len(self.text) + 64
+
     def reference(self):
         return {
             "note_id": self.note_id,
@@ -116,10 +123,11 @@ def full_notes(notes):
         if not text:
             continue
         length += len(text)
-        cost += len(title) + len(text) + 64
+        source = Source(str(pk), title, text, updated.isoformat())
+        cost += source.cost
         if length >= BYPASS_LIMIT or cost > SOURCE_BUDGET:
             return None
-        sources.append(Source(str(pk), title, text, updated.isoformat()))
+        sources.append(source)
     return sources
 
 
@@ -131,24 +139,7 @@ def fuse(*rankings):
     return sorted(scores, key=lambda key: (-scores[key], str(key)))
 
 
-def retrieve(user, scope, question, rewrite=None):
-    notes = scoped_notes(user, scope)
-    if any(scope.values()):
-        sources = full_notes(notes)
-        if sources is not None:
-            return Result(sources, bypassed=True)
-    ready = indexed_notes(notes)
-    partial = notes.exclude(pk__in=ready.values("pk")).exists()
-    notice = (
-        "Some notes are still waiting for indexing or need a retry." if partial else ""
-    )
-    chunks = NoteChunk.objects.filter(note_id__in=ready.values("pk"))
-    if not chunks.exists():
-        return Result([], notice=notice)
-    query = rewrite() if rewrite else question
-    user.refresh_from_db(fields=["ai_enabled"])
-    if not user.ai_enabled:
-        return Result([])
+def hybrid_search(chunks, query, notice=""):
     search = SearchQuery(query, search_type="websearch")
     lexical = list(
         chunks.filter(search_vector=search)
@@ -158,61 +149,49 @@ def retrieve(user, scope, question, rewrite=None):
     )
     semantic = []
     try:
-        vector = EmbeddingService().embed_query(query)
+        vector = get_embedding_provider().embed_query(query)
     except (EmbeddingConfigurationError, EmbeddingProviderError):
         notice = (
             notice + " Semantic search is unavailable. Used keyword matches only."
         ).strip()
     else:
-        # Exact ordering prevents a global approximate scan starving a small user's scope.
         distances = (
             chunks.annotate(distance=CosineDistance("embedding", vector))
-            .order_by(F("distance") + 0.0, "pk")
+            .order_by("distance", "pk")
             .values_list("pk", "distance")[:20]
         )
         semantic = [pk for pk, distance in distances if distance <= MAX_DISTANCE]
 
     order = fuse(lexical, semantic)
+    rows = chunks.filter(pk__in=order).values_list(
+        "pk",
+        "note_id",
+        "note__title",
+        "content",
+        "note__updated_at",
+        "heading_path",
+        "heading_slug",
+    )
     candidates = {
-        row["pk"]: row
-        for row in chunks.filter(pk__in=order).values(
-            "pk",
-            "note_id",
-            "note__title",
-            "note__updated_at",
-            "content",
-            "heading_path",
-            "heading_slug",
-        )
+        pk: Source(str(note_id), title, content, updated.isoformat(), heading, slug)
+        for pk, note_id, title, content, updated, heading, slug in rows
     }
+    # A concurrent reindex may have removed a candidate since the ranking queries.
+    ranked = [candidates[pk] for pk in order if pk in candidates]
+    return Result(_pack_sources(ranked), notice=notice)
+
+
+def _pack_sources(ranked: list[Source]) -> list[Source]:
     counts = Counter()
     sources = []
     remaining = SOURCE_BUDGET
-    cap = 8 if len({row["note_id"] for row in candidates.values()}) == 1 else 3
-    for pk in order:
-        row = candidates.get(pk)
-        if not row or counts[row["note_id"]] >= cap:
+    cap = 8 if len({source.note_id for source in ranked}) == 1 else 3
+    for source in ranked:
+        if counts[source.note_id] >= cap or source.cost > remaining:
             continue
-        cost = (
-            len(row["content"])
-            + len(row["heading_path"])
-            + len(row["note__title"])
-            + 64
-        )
-        if cost > remaining:
-            continue
-        sources.append(
-            Source(
-                str(row["note_id"]),
-                row["note__title"],
-                row["content"],
-                row["note__updated_at"].isoformat(),
-                row["heading_path"],
-                row["heading_slug"],
-            )
-        )
-        counts[row["note_id"]] += 1
-        remaining -= cost
+        sources.append(source)
+        counts[source.note_id] += 1
+        remaining -= source.cost
         if len(sources) == 8:
             break
-    return Result(sources, notice=notice)
+    return sources

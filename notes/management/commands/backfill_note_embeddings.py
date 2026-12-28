@@ -10,8 +10,8 @@ from notes.models import Note
 from notes.rag.embeddings.base import (
     EmbeddingConfigurationError,
     EmbeddingProviderError,
+    get_embedding_provider,
 )
-from notes.rag.embeddings.service import EmbeddingService
 from notes.rag.indexing import index_note
 from notes.tasks import index_note_task
 
@@ -79,13 +79,13 @@ class Command(BaseCommand):
             )
             return
 
-        service = EmbeddingService()
+        provider = get_embedding_provider()
         counts: Counter[str] = Counter()
         for idx, note_id in enumerate(note_ids.iterator(chunk_size=500), start=1):
             try:
                 outcome = index_note(
                     note_id,
-                    embedding_service=service,
+                    provider=provider,
                     force=options["force"],
                 )
                 counts[outcome] += 1

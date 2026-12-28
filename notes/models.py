@@ -6,7 +6,7 @@ from django.contrib.postgres.search import SearchVectorField
 from django.db import models, transaction
 from django.db.models.functions import Substr
 from django.utils import timezone
-from pgvector.django import HnswIndex, VectorField
+from pgvector.django import VectorField
 
 from .render import render_markdown
 
@@ -313,12 +313,6 @@ class NoteIndexState(models.Model):
     embedding_provider = models.CharField(max_length=64, blank=True, default="")
     embedding_model = models.CharField(max_length=128, blank=True, default="")
     embedding_dimensions = models.PositiveIntegerField(null=True, blank=True)
-    # Length-weighted normalized mean of chunk embeddings for future note-similarity features.
-    note_centroid = VectorField(
-        dimensions=settings.EMBEDDING_DIMENSIONS,
-        null=True,
-        blank=True,
-    )
     last_error = models.TextField(blank=True, default="")
     indexed_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -328,7 +322,7 @@ class NoteIndexState(models.Model):
 
 
 class NoteChunk(models.Model):
-    """Heading-aware Markdown chunk with vector and full-text search indexes."""
+    """Heading-aware Markdown chunk with an embedding and indexed full text."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     note = models.ForeignKey(
@@ -340,8 +334,6 @@ class NoteChunk(models.Model):
     heading_path = models.CharField(max_length=512, blank=True, default="")
     heading_slug = models.CharField(max_length=256, blank=True, default="")
     content = models.TextField()
-    contextual_text = models.TextField()
-    char_count = models.PositiveIntegerField(default=0)
     embedding = VectorField(dimensions=settings.EMBEDDING_DIMENSIONS)
     search_vector = SearchVectorField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -355,13 +347,6 @@ class NoteChunk(models.Model):
             ),
         ]
         indexes = [
-            HnswIndex(
-                name="notes_chunk_embedding_hnsw",
-                fields=["embedding"],
-                m=16,
-                ef_construction=64,
-                opclasses=["vector_cosine_ops"],
-            ),
             GinIndex(
                 fields=["search_vector"],
                 name="notes_chunk_search_gin",

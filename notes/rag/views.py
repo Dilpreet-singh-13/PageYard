@@ -165,6 +165,33 @@ def enqueue(pk):
         )
 
 
+def _parse_question(request):
+    if request.content_type != "application/json" or len(request.body) > 32_000:
+        raise ValueError
+    data = json.loads(request.body)
+    if not isinstance(data, dict) or not isinstance(data.get("question"), str):
+        raise ValueError
+    question = data["question"].strip()
+    if not question or len(question) > MAX_QUESTION_CHARS or "\x00" in question:
+        raise ValueError
+    # Reject unpaired Unicode surrogates before sending text to PostgreSQL.
+    question.encode("utf-8")
+
+    request_id = data.get("request_id")
+    session_id = data.get("session_id", "")
+    if not isinstance(request_id, str) or (
+        session_id is not None and not isinstance(session_id, str)
+    ):
+        raise ValueError
+    request_id = UUID(request_id)
+    session_id = UUID(session_id) if session_id else None
+    # Follow-ups without a scope inherit the thread's original selection.
+    scope = None
+    if not session_id or "scope" in data:
+        scope = validate_scope(request.user, data.get("scope", {}))
+    return question, request_id, session_id, scope
+
+
 @login_required
 @require_POST
 def ask(request):
@@ -180,17 +207,8 @@ def ask(request):
             {"error": "Too many questions. Try again in a minute."}, status=429
         )
     try:
-        if request.content_type != "application/json" or len(request.body) > 32000:
-            raise ValueError
-        data = json.loads(request.body)
-        request_id = UUID(data["request_id"])
-        question = data["question"].strip()
-        question.encode("utf-8")
-        if not question or len(question) > MAX_QUESTION_CHARS or "\x00" in question:
-            raise ValueError
-        session_id = UUID(data["session_id"]) if data.get("session_id") else None
-        scope = validate_scope(request.user, data.get("scope", {}))
-    except (KeyError, TypeError, AttributeError, ValueError):
+        question, request_id, session_id, scope = _parse_question(request)
+    except (ValueError, RecursionError):
         return JsonResponse(
             {"error": "Check the question and selected notes or tags."}, status=400
         )
@@ -198,7 +216,7 @@ def ask(request):
     with transaction.atomic():
         if session_id:
             session = get_object_or_404(threads.select_for_update(), pk=session_id)
-            if "scope" in data and scope != session.scope_config:
+            if scope is not None and scope != session.scope_config:
                 return JsonResponse(
                     {"error": "Start a new chat to change sources."}, status=409
                 )

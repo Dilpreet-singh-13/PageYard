@@ -1,6 +1,6 @@
 """Constants for RAG chunking, indexing, and retrieval."""
 
-CHUNKER_VERSION = "v2"
+CHUNKER_VERSION = "v3"
 
 CHUNK_TARGET_CHARS = 1400
 CHUNK_HARD_MAX_CHARS = 2400

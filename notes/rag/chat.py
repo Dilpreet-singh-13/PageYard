@@ -11,10 +11,10 @@ from django.utils import timezone
 from notes.ai.prompts import _UNTRUSTED, _build
 from notes.ai.providers import AIProviderError, get_ai_model
 from notes.ai.providers.base import AIConfigurationError
-from notes.models import ChatMessage
+from notes.models import ChatMessage, NoteChunk
 from notes.render import render_markdown
 
-from .retrieval import retrieve, scoped_notes
+from .retrieval import Result, full_notes, hybrid_search, indexed_notes, scoped_notes
 
 logger = logging.getLogger(__name__)
 Status = ChatMessage.Status
@@ -84,6 +84,27 @@ def rewrite(question, history):
         return question
 
 
+def retrieve(user, scope, question, history=()):
+    notes = scoped_notes(user, scope)
+    if any(scope.values()):
+        sources = full_notes(notes)
+        if sources is not None:
+            return Result(sources, bypassed=True)
+    ready = indexed_notes(notes)
+    partial = notes.exclude(pk__in=ready.values("pk")).exists()
+    notice = (
+        "Some notes are still waiting for indexing or need a retry." if partial else ""
+    )
+    chunks = NoteChunk.objects.filter(note_id__in=ready.values("pk"))
+    if not chunks.exists():
+        return Result([], notice=notice)
+    query = rewrite(question, history)
+    user.refresh_from_db(fields=["ai_enabled"])
+    if not user.ai_enabled:
+        return Result([])
+    return hybrid_search(chunks, query, notice)
+
+
 def render_answer(text):
     # Chat output needs formatting only. Links are constructed from trusted source IDs.
     return nh3.clean(
@@ -120,9 +141,7 @@ def answer_turn(message):
         request_id=message.request_id, role=Role.USER
     ).content
     history = recent_history(session)
-    result = retrieve(
-        session.user, session.scope_config, question, lambda: rewrite(question, history)
-    )
+    result = retrieve(session.user, session.scope_config, question, history)
     metadata = {"bypassed_rag": result.bypassed, "notice": result.notice}
     if not result.sources:
         return (

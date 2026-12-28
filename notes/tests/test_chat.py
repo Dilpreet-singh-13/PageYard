@@ -6,26 +6,27 @@ from django.contrib.auth import get_user_model
 from django.http import Http404
 from django.template.loader import render_to_string
 from django.test import RequestFactory, SimpleTestCase, override_settings
-from django.urls import reverse
+from django.urls import resolve, reverse
 
 from notes.ai.providers import AIProviderError
 from notes.ai.views import note_ai_summarize_view
-from notes.rag.embeddings.service import EmbeddingService
-from notes.rag.chat import answer_turn, render_answer, rewrite
+from notes.rag.chat import answer_turn, render_answer, retrieve, rewrite
 from notes.rag.chunker import chunk_markdown_note, strip_image_links
 from notes.rag.embeddings import EmbeddingProviderError
 from notes.rag.embeddings.gemini import GeminiEmbeddingProvider
 from notes.rag.embeddings.openrouter import OpenRouterEmbeddingProvider
 from notes.rag.indexing import index_note
 from notes.rag.retrieval import (
+    SOURCE_BUDGET,
     InvalidScope,
     Result,
     Source,
+    _pack_sources,
     full_notes,
     fuse,
     validate_scope,
 )
-from notes.rag.views import ask
+from notes.rag.views import _parse_question, ask
 from notes.tasks import index_note_task
 
 
@@ -44,15 +45,17 @@ class ChatUnitTests(SimpleTestCase):
         self.assertNotIn("brain-chat.js", html)
         self.assertNotIn('aria-describedby="ai-preference-description" checked', html)
 
+    @override_settings(EMBEDDING_BATCH_SIZE=1)
     def test_opt_out_stops_remaining_embedding_batches(self):
-        provider = Mock()
-        provider.embed_texts.return_value = [[1.0]]
-        service = EmbeddingService(provider, batch_size=1)
-        result = service.embed_documents(
-            ["a", "b"], can_continue=Mock(side_effect=[True, False])
+        provider = GeminiEmbeddingProvider(
+            model="gemini-embedding-2", dimensions=2, timeout=10
         )
+        with patch.object(provider, "_embed_batch", return_value=[[1.0, 0.0]]) as embed:
+            result = provider.embed_documents(
+                ["a", "b"], can_continue=Mock(side_effect=[True, False])
+            )
         self.assertEqual(result, [])
-        provider.embed_texts.assert_called_once()
+        embed.assert_called_once_with(["a"], is_query=False)
 
     def test_gemini_two_batches_distinct_documents_and_formats_questions(self):
         provider = GeminiEmbeddingProvider(
@@ -117,6 +120,73 @@ class ChatUnitTests(SimpleTestCase):
     def test_fusion_is_stable_and_rewards_both_signals(self):
         self.assertEqual(fuse(["a", "c"], ["b", "c"]), ["c", "a", "b"])
 
+    @patch("notes.rag.chat.rewrite")
+    @patch("notes.rag.chat.full_notes")
+    def test_whole_notes_skip_search_even_for_empty_selection(self, full, rewrite):
+        user = get_user_model()(pk=42)
+        for sources in [[], [Source("1", "Garden", "Mint", "v")]]:
+            full.return_value = sources
+            result = retrieve(user, {"starred_only": True}, "What about it?")
+            self.assertTrue(result.bypassed)
+            self.assertEqual(result.sources, sources)
+        rewrite.assert_not_called()
+
+    def test_source_limits_preserve_rank_and_allow_more_from_a_single_note(self):
+        a = [Source("a", "A", str(i), "v") for i in range(10)]
+        b = [Source("b", "B", str(i), "v") for i in range(4)]
+        self.assertEqual(_pack_sources(a), a[:8])
+        self.assertEqual(_pack_sources(a + b), a[:3] + b[:3])
+
+    def test_source_budget_includes_title_heading_and_overhead(self):
+        exact = Source("1", "A", "x" * (SOURCE_BUDGET - 66), "v", "B")
+        too_long = Source("1", "A", exact.text, "v", "BC")
+        small = Source("2", "Title", "Body", "v")
+        self.assertEqual(_pack_sources([too_long, exact, small]), [exact])
+
+    @override_settings(RAG_ENABLED=True)
+    @patch("notes.rag.views.is_ratelimited", return_value=False)
+    def test_invalid_chat_requests_return_bad_request(self, limit):
+        valid = {"question": "What grows?", "request_id": str(uuid4())}
+        for payload in [
+            [],
+            {},
+            {**valid, "question": 42},
+            {**valid, "question": "  "},
+            {**valid, "question": "a" * 2001},
+            {**valid, "question": "a\x00b"},
+            {**valid, "question": "\ud800"},
+            {**valid, "request_id": "bad"},
+            {**valid, "session_id": False},
+            {**valid, "scope": None},
+        ]:
+            with self.subTest(payload=payload):
+                request = RequestFactory().post(
+                    "/chat/ask/", payload, content_type="application/json"
+                )
+                request.user = get_user_model()(pk=42)
+                self.assertEqual(ask(request).status_code, 400)
+
+    def test_new_chat_defaults_to_all_notes_and_followups_inherit_scope(self):
+        request_id, session_id = uuid4(), uuid4()
+        for session in (None, session_id):
+            payload = {
+                "question": "  Mint? ",
+                "request_id": str(request_id),
+                "session_id": str(session or ""),
+            }
+            request = RequestFactory().post(
+                "/chat/ask/", payload, content_type="application/json"
+            )
+            request.user = get_user_model()(pk=42)
+            expected_scope = (
+                None
+                if session
+                else {"note_ids": [], "tag_ids": [], "starred_only": False}
+            )
+            self.assertEqual(
+                _parse_question(request), ("Mint?", request_id, session, expected_scope)
+            )
+
     def test_scope_requires_typed_filters(self):
         user = get_user_model()(pk=42)
         for scope in [
@@ -135,12 +205,20 @@ class ChatUnitTests(SimpleTestCase):
 
     @override_settings(RAG_ENABLED=True)
     def test_templates_and_named_routes(self):
-        request = RequestFactory().get("/chat/")
-        request.user = get_user_model()(pk=42, email="reader@example.org")
-        for template in ["notes/chat.html", "notes/dashboard_base.html"]:
+        for route, args in [("dashboard", []), ("chat", []), ("chat_thread", [uuid4()])]:
+            request = RequestFactory().get(reverse(f"notes:{route}", args=args))
+            request.resolver_match = resolve(request.path)
+            request.user = get_user_model()(pk=42, email="reader@example.org")
+            drawer = route == "dashboard"
+            template = "notes/dashboard_base.html" if drawer else "notes/chat.html"
             html = render_to_string(template, request=request)
             self.assertIn(reverse("notes:chat_ask"), html)
-            self.assertIn("brain-chat.js", html)
+            self.assertEqual(html.count("brain-chat.js"), 1)
+            self.assertEqual(html.count('x-data="brainChat"'), 1)
+            self.assertIn('id="sidebar"', html)
+            self.assertIn('data-drawer="yes"' if drawer else 'data-drawer="no"', html)
+            self.assertEqual('aria-label="Open in workspace"' in html, drawer)
+            self.assertIn(reverse("notes:privacy_policy_page"), html)
             self.assertIn("csrfmiddlewaretoken", html)
 
     @override_settings(RAG_ENABLED=True)

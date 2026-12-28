@@ -1,10 +1,12 @@
 """Heading-aware, structure-preserving Markdown chunker for RAG indexing."""
 
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
 
-from markdown.extensions.toc import slugify as md_slugify
+import markdown
+
+from notes.render import MARKDOWN_EXTENSIONS, MARKDOWN_EXTENSION_CONFIGS
 
 from .constants import (
     CHUNK_HARD_MAX_CHARS,
@@ -13,7 +15,7 @@ from .constants import (
 )
 
 # Matches fenced code block delimiters (``` or ~~~, 3+ chars).
-_FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+\s*)?$")
 _TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*(?::?-{3,}:?\s*\|?)?\s*$")
 _LIST_ITEM_RE = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+")
@@ -37,7 +39,6 @@ class ChunkData:
     heading_slug: str
     content: str
     contextual_text: str
-    char_count: int
 
 
 @dataclass(frozen=True)
@@ -49,61 +50,109 @@ class _Block:
     heading_slug: str = ""
 
 
-def strip_image_links(raw_markdown: str) -> str:
-    """Remove Markdown and HTML image links outside fenced code blocks."""
-    if not raw_markdown:
-        return ""
+_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+_LINK_REF = re.compile(r"(?<!!)\[([^\]]+)\](?:\[([^\]]*)\])?(?![:(])")
+_DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:")
+_SETEXT = re.compile(r"^(=+|-+) *$")
 
-    lines = raw_markdown.splitlines()
-    references = {
-        (m[2] or m[1]).casefold() for m in _REF_IMAGE_RE.finditer(raw_markdown)
-    }
-    cleaned_lines: list[str] = []
-    fence_char: str | None = None
-    fence_len = 0
 
-    for line in lines:
-        if fence_char is None:
-            m = _FENCE_OPEN_RE.match(line)
-            if m:
-                fence_char = m.group(1)[0]
-                fence_len = len(m.group(1))
-                cleaned_lines.append(line)
-                continue
-            definition = re.match(r"^ {0,3}\[([^\]]+)\]:", line)
-            if definition and definition[1].casefold() in references:
-                continue
-            stripped = _INLINE_IMAGE_RE.sub("", line)
-            stripped = _REF_IMAGE_RE.sub("", stripped)
-            stripped = _HTML_IMG_RE.sub("", stripped)
-            # Drop lines that existed solely for an image link.
-            if line.strip() and not stripped.strip():
-                continue
-            cleaned_lines.append(stripped.rstrip())
-        else:
-            cleaned_lines.append(line)
-            close_m = re.match(
-                rf"^\s{{0,3}}{re.escape(fence_char)}{{{fence_len},}}\s*$", line
+def _literal_blocks(lines):
+    """Map opening lines to (kind, exclusive end). Unclosed delimiters stay prose."""
+    spans = {}
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        fence = _FENCE_OPEN_RE.match(line)
+        if fence and fence[1][0] not in fence[2]:
+            marker = fence[1]
+            close = re.compile(rf"^ {{0,3}}{marker[0]}{{{len(marker)},}}\s*$")
+            kind = "fence"
+            stop = next(
+                (j + 1 for j in range(i + 1, len(lines)) if close.match(lines[j])), None
             )
-            if close_m:
-                fence_char = None
-                fence_len = 0
+        elif line.strip().startswith("$$"):
+            kind = "math"
+            rest = line.strip()[2:]
+            if "$$" in rest:
+                stop = i + 1 if rest.endswith("$$") else None
+            else:
+                stop = next(
+                    (
+                        j + 1
+                        for j in range(i + 1, len(lines))
+                        if lines[j].strip().endswith("$$")
+                    ),
+                    None,
+                )
+        elif line.startswith(("    ", "\t")) and (i == 0 or not lines[i - 1].strip()):
+            kind = "indented"
+            stop = i + 1
+            while stop < len(lines) and (
+                not lines[stop].strip() or lines[stop].startswith(("    ", "\t"))
+            ):
+                stop += 1
+        else:
+            stop = None
+        if stop:
+            spans[i] = kind, stop
+            i = stop
+        else:
+            i += 1
+    return spans
 
-    text = "\n".join(cleaned_lines)
-    return text.strip()
+
+def strip_image_links(raw_markdown: str) -> str:
+    """Strip images in prose, retaining code examples and shared link definitions."""
+    lines = raw_markdown.splitlines()
+    spans = _literal_blocks(lines)
+    images, links = set(), set()
+    definitions = {}
+
+    def clean(text):
+        images.update((m[2] or m[1]).casefold() for m in _REF_IMAGE_RE.finditer(text))
+        text = _REF_IMAGE_RE.sub(
+            "", _INLINE_IMAGE_RE.sub("", _HTML_IMG_RE.sub("", text))
+        )
+        links.update((m[2] or m[1]).casefold() for m in _LINK_REF.finditer(text))
+        return text
+
+    i = 0
+    while i < len(lines):
+        if i in spans:
+            i = spans[i][1]
+            continue
+        line = lines[i]
+        if definition := _DEFINITION.match(line):
+            definitions[i] = definition[1].casefold()
+        else:
+            pieces = []
+            start = 0
+            for match in _CODE_SPAN.finditer(line):
+                pieces.extend([clean(line[start : match.start()]), match[0]])
+                start = match.end()
+            pieces.append(clean(line[start:]))
+            result = "".join(pieces).rstrip()
+            lines[i] = None if line.strip() and not result else result
+        i += 1
+    for index, label in definitions.items():
+        if label in images and label not in links:
+            lines[index] = None
+    return "\n".join(line for line in lines if line is not None).strip("\n")
 
 
-class _SlugTracker:
-    """Replicates Python-Markdown's toc extension unique heading slug numbering."""
+def _heading_ids(raw_markdown):
+    # Use the same inline formatting, explicit IDs and collision rules as the note page.
+    renderer = markdown.Markdown(
+        extensions=MARKDOWN_EXTENSIONS, extension_configs=MARKDOWN_EXTENSION_CONFIGS
+    )
+    renderer.convert(raw_markdown)
 
-    def __init__(self) -> None:
-        self._counts: dict[str, int] = {}
+    def flatten(tokens):
+        for token in tokens:
+            yield token["level"], token["id"]
+            yield from flatten(token["children"])
 
-    def next_slug(self, heading_text: str) -> str:
-        base = md_slugify(heading_text, "-") or "section"
-        count = self._counts.get(base, 0)
-        self._counts[base] = count + 1
-        return base if count == 0 else f"{base}_{count}"
+    return list(flatten(renderer.toc_tokens))
 
 
 def _is_table_start(lines: list[str], idx: int) -> bool:
@@ -123,64 +172,39 @@ def _parse_markdown_blocks(text: str) -> list[_Block]:
     n = len(lines)
     i = 0
     blocks: list[_Block] = []
-    slugs = _SlugTracker()
+    spans = _literal_blocks(lines)
+
+    def starts_block(idx):
+        line = lines[idx]
+        return (
+            idx in spans
+            or _HEADING_RE.match(line)
+            or _BLOCKQUOTE_RE.match(line)
+            or _ADMONITION_RE.match(line)
+            or _is_table_start(lines, idx)
+        )
 
     while i < n:
         line = lines[i]
         if not line.strip():
             i += 1
             continue
-
-        # 1. Fenced code / Mermaid block
-        fence_m = _FENCE_OPEN_RE.match(line)
-        if fence_m:
-            f_char = fence_m.group(1)[0]
-            f_len = len(fence_m.group(1))
-            close_re = re.compile(rf"^\s{{0,3}}{re.escape(f_char)}{{{f_len},}}\s*$")
-            buf = [line]
-            i += 1
-            while i < n:
-                buf.append(lines[i])
-                if close_re.match(lines[i]):
-                    i += 1
-                    break
-                i += 1
-            blocks.append(_Block(kind="fence", text="\n".join(buf)))
+        if i in spans:
+            kind, stop = spans[i]
+            blocks.append(_Block(kind, "\n".join(lines[i:stop]).rstrip("\n")))
+            i = stop
             continue
-
-        # 2. Display math block ($$...$$)
-        stripped = line.strip()
-        if stripped.startswith("$$"):
-            if len(stripped) > 2 and stripped.endswith("$$"):
-                blocks.append(_Block(kind="math", text=line))
-                i += 1
-                continue
-            buf = [line]
-            i += 1
-            while i < n:
-                buf.append(lines[i])
-                if lines[i].strip().endswith("$$"):
-                    i += 1
-                    break
-                i += 1
-            blocks.append(_Block(kind="math", text="\n".join(buf)))
-            continue
-
-        # 3. ATX Heading
-        heading_m = _HEADING_RE.match(line)
-        if heading_m:
-            level = len(heading_m.group(1))
-            title = heading_m.group(2).strip()
-            blocks.append(
-                _Block(
-                    kind="heading",
-                    text=line.strip(),
-                    heading_level=level,
-                    heading_title=title,
-                    heading_slug=slugs.next_slug(title),
-                )
+        heading = _HEADING_RE.match(line)
+        underline = _SETEXT.match(lines[i + 1]) if i + 1 < n else None
+        if heading or underline:
+            level = (
+                len(heading[1])
+                if heading
+                else (1 if underline[1].startswith("=") else 2)
             )
-            i += 1
+            title = heading[2].strip() if heading else line.strip()
+            blocks.append(_Block("heading", line, level, title))
+            i += 1 if heading else 2
             continue
 
         # 4. GFM Table
@@ -231,21 +255,10 @@ def _parse_markdown_blocks(text: str) -> list[_Block]:
                         i += 1
                         continue
                     break
-                if (
-                    _LIST_ITEM_RE.match(cur)
-                    or cur.startswith(("  ", "\t"))
-                    or not (
-                        _FENCE_OPEN_RE.match(cur)
-                        or _HEADING_RE.match(cur)
-                        or cur.strip().startswith("$$")
-                        or _BLOCKQUOTE_RE.match(cur)
-                        or _is_table_start(lines, i)
-                    )
-                ):
-                    buf.append(cur)
-                    i += 1
-                    continue
-                break
+                if not cur.startswith((" ", "\t")) and starts_block(i):
+                    break
+                buf.append(cur)
+                i += 1
             blocks.append(_Block(kind="list", text="\n".join(buf)))
             continue
 
@@ -266,15 +279,7 @@ def _parse_markdown_blocks(text: str) -> list[_Block]:
             cur = lines[i]
             if not cur.strip():
                 break
-            if (
-                _FENCE_OPEN_RE.match(cur)
-                or cur.strip().startswith("$$")
-                or _HEADING_RE.match(cur)
-                or _is_table_start(lines, i)
-                or _LIST_ITEM_RE.match(cur)
-                or _ADMONITION_RE.match(cur)
-                or _BLOCKQUOTE_RE.match(cur)
-            ):
+            if starts_block(i) or _LIST_ITEM_RE.match(cur):
                 break
             buf.append(cur)
             i += 1
@@ -283,196 +288,168 @@ def _parse_markdown_blocks(text: str) -> list[_Block]:
     return blocks
 
 
-def _split_oversized_text(text: str, *, max_chars: int) -> list[str]:
-    """Split a single oversized block cleanly along line boundaries."""
-    if len(text) <= max_chars:
-        return [text]
+def _split_block(block: _Block, limit: int, overlap: int) -> Iterator[str]:
+    """Reserve space for repeated structure, then fit whole lines where possible."""
+    text = block.text
+    prefix = suffix = ""
+    if block.kind == "fence":
+        opener, *lines, closer = text.split("\n")
+        prefix, suffix = opener + "\n", "\n" + closer
+        body = "\n".join(lines)
+    elif block.kind == "table":
+        header, separator, *lines = text.split("\n")
+        prefix = header + "\n" + separator + "\n"
+        body = "\n".join(lines)
+    elif block.kind == "math":
+        prefix = suffix = "$$"
+        body = text.strip()[2:-2]
+    else:
+        body = text
+    width = limit - len(prefix) - len(suffix)
+    if width <= 0 or not body:
+        # An exceptional header can itself be larger than the entire budget.
+        prefix = suffix = ""
+        body, width = text, limit
 
-    parts: list[str] = []
-    current_lines: list[str] = []
-    current_len = 0
+    prose = block.kind in {"paragraph", "blockquote"}
+    start = 0
+    while start < len(body):
+        end = min(start + width, len(body))
+        resume = end
+        if end < len(body):
+            if prose:
+                window = body[start : end + 1]
+                spaces = list(re.finditer(r"\s+", window))
+                sentences = [
+                    m
+                    for m in spaces
+                    if m.start() >= width // 2 and window[m.start() - 1] in ".!?"
+                ]
+                if spaces and spaces[-1].start():
+                    boundary = (sentences or spaces)[-1]
+                    end = start + boundary.start()
+                    resume = start + boundary.end()
+                    tail = _overlap(body[start:end], min(overlap, (end - start) // 3))
+                    if tail:
+                        resume = end - len(tail)
+            else:
+                newline = body.rfind("\n", start + 1, end + 1)
+                if newline > start:
+                    end, resume = newline, newline + 1
+        yield prefix + body[start:end] + suffix
+        start = resume
 
-    for line in text.splitlines():
-        line_len = len(line) + (1 if current_lines else 0)
-        if current_lines and current_len + line_len > max_chars:
-            parts.append("\n".join(current_lines))
-            current_lines = []
-            current_len = 0
 
-        if len(line) > max_chars:
-            # Extremely long single line: slice cleanly into bounded pieces.
-            for start in range(0, len(line), max_chars):
-                parts.append(line[start : start + max_chars])
-        else:
-            current_lines.append(line)
-            current_len += len(line) + (1 if len(current_lines) > 1 else 0)
-
-    if current_lines:
-        parts.append("\n".join(current_lines))
-    return parts
+def _overlap(text: str, size: int) -> str:
+    if size <= 0:
+        return ""
+    if len(text) <= size:
+        return text
+    tail = text[-size:]
+    if text[-size - 1].isspace():
+        return tail.lstrip()
+    match = re.search(r"\s+", tail)
+    return tail[match.end() :] if match else ""
 
 
-def build_contextual_text(
-    *,
-    title: str,
-    tags: Sequence[str],
-    heading_path: str,
-    content: str,
-) -> str:
-    """Prepend note title, tags, and section hierarchy for embedding context."""
+def _pack_section(
+    blocks: list[_Block], heading: str, target: int, limit: int, overlap: int
+) -> Iterator[str]:
+    if not blocks and heading:
+        blocks = [_Block("paragraph", heading)]
+        heading = ""
+    packed = ""
+    previous = None
+    for block in blocks:
+        if len(block.text) > limit:
+            if packed:
+                yield packed
+            yield from _split_block(block, limit, overlap)
+            packed = heading = ""
+            previous = None
+            continue
+        candidate = packed + "\n\n" + block.text if packed else block.text
+        if packed and len(candidate) > target:
+            yield packed
+            candidate = block.text
+            if previous.kind in {"paragraph", "blockquote"}:
+                tail = _overlap(previous.text, overlap)
+                if tail and len(tail) + 2 + len(candidate) <= limit:
+                    candidate = tail + "\n\n" + candidate
+        if heading and len(heading) + 2 + len(candidate) <= limit:
+            candidate = heading + "\n\n" + candidate
+        packed, previous, heading = candidate, block, ""
+    if packed:
+        yield packed
+
+
+def _build_context_header(title: str, tags: Sequence[str]) -> str:
+    """Format the metadata shared by all sections in a note."""
     clean_title = (title or "").strip() or "Untitled"
-    header_parts = [f"Note: {clean_title}"]
+    header = f"Note: {clean_title}"
     sorted_tags = sorted({t.strip() for t in tags if t and t.strip()})
     if sorted_tags:
-        header_parts.append(f"Tags: {', '.join(sorted_tags)[:512]}")
-    if heading_path:
-        header_parts.append(f"Section: {heading_path}")
-    return f"{' | '.join(header_parts)}\n\n{content}"
-
-
-def _prose_overlap_tail(blocks: list[_Block], overlap_chars: int) -> str:
-    """Return trailing overlap text only when the chunk ended with prose."""
-    if not blocks or overlap_chars <= 0:
-        return ""
-    last = blocks[-1]
-    if last.kind not in ("paragraph", "blockquote"):
-        return ""
-    tail = last.text[-overlap_chars:].lstrip()
-    # Snap forward to a word boundary so we don't start mid-word.
-    space_idx = tail.find(" ")
-    if 0 < space_idx < len(tail) - 1 and len(last.text) > overlap_chars:
-        tail = tail[space_idx + 1 :]
-    return tail.strip()
+        header += f" | Tags: {', '.join(sorted_tags)[:512]}"
+    return header
 
 
 def chunk_markdown_note(
     *,
     title: str,
     raw_content: str,
+    cleaned_content: str | None = None,
     tags: Sequence[str] = (),
     target_chars: int = CHUNK_TARGET_CHARS,
     hard_max_chars: int = CHUNK_HARD_MAX_CHARS,
     overlap_chars: int = CHUNK_OVERLAP_CHARS,
 ) -> list[ChunkData]:
     """Split a Markdown note into heading-aware, structure-preserving chunks."""
-    cleaned = strip_image_links(raw_content)
-    if not cleaned:
-        return []
+    if target_chars < 1 or hard_max_chars < 1 or overlap_chars < 0:
+        raise ValueError("Chunk sizes must be positive and overlap nonnegative.")
+    # Indexing already cleaned the body for hashing. Keep raw Markdown for renderer IDs.
+    if cleaned_content is None:
+        cleaned_content = strip_image_links(raw_content)
+    blocks = _parse_markdown_blocks(cleaned_content)
+    headings = [b for b in blocks if b.kind == "heading"]
+    ids = _heading_ids(raw_content) if headings else []
+    # If an unsupported construct changed the heading sequence, link to the page.
+    if [level for level, _ in ids] != [b.heading_level for b in headings]:
+        ids = []
+    slugs = iter(slug for _, slug in ids)
+    note_header = _build_context_header(title, tags)
+    stack = []
+    section = []
+    chunks = []
 
-    blocks = _parse_markdown_blocks(cleaned)
-    if not blocks:
-        return []
-
-    heading_stack: list[tuple[int, str, str]] = []
-    section_blocks: list[_Block] = []
-    raw_chunks: list[tuple[str, str, str]] = []  # (heading_path, heading_slug, content)
-
-    def current_heading() -> tuple[str, str]:
-        if not heading_stack:
-            return "", ""
-        path = " > ".join(item[1] for item in heading_stack)[:512]
-        slug = heading_stack[-1][2][:256]
-        return path, slug
-
-    def flush_section() -> None:
-        if not section_blocks:
+    def flush_section():
+        if not section and not stack:
             return
-        heading_path, heading_slug = current_heading()
-
-        # Include the section heading at the top of its first chunk for readability.
-        heading_prefix = (
-            f"{'#' * heading_stack[-1][0]} {heading_stack[-1][1]}"
-            if heading_stack
+        path = " > ".join(item.heading_title for item in stack)[:512]
+        slug = stack[-1].heading_slug if stack else ""
+        heading = (
+            "#" * stack[-1].heading_level + " " + stack[-1].heading_title
+            if stack
             else ""
         )
-
-        packed: list[_Block] = []
-        packed_len = 0
-        carry_overlap = ""
-        is_first_in_section = True
-
-        def emit(chunk_blocks: list[_Block], overlap_prefix: str) -> None:
-            nonlocal is_first_in_section
-            parts: list[str] = []
-            if is_first_in_section and heading_prefix:
-                parts.append(heading_prefix)
-            elif overlap_prefix:
-                parts.append(overlap_prefix)
-            parts.extend(b.text for b in chunk_blocks)
-            body = "\n\n".join(p for p in parts if p).strip()
-            if len(body) > hard_max_chars:
-                body = "\n\n".join(b.text for b in chunk_blocks)
-            if body:
-                raw_chunks.append((heading_path, heading_slug, body))
-            is_first_in_section = False
-
-        for block in section_blocks:
-            if len(block.text) > hard_max_chars:
-                if packed:
-                    emit(packed, carry_overlap)
-                    carry_overlap = _prose_overlap_tail(packed, overlap_chars)
-                    packed = []
-                    packed_len = 0
-                for sub_part in _split_oversized_text(
-                    block.text, max_chars=hard_max_chars
-                ):
-                    sub_block = _Block(kind=block.kind, text=sub_part)
-                    emit([sub_block], carry_overlap)
-                    carry_overlap = ""
-                continue
-
-            prefix_len = (
-                len(heading_prefix) + 2
-                if (is_first_in_section and heading_prefix and not packed)
-                else (len(carry_overlap) + 2 if (carry_overlap and not packed) else 0)
-            )
-            added_len = len(block.text) + (2 if packed else prefix_len)
-
-            if packed and packed_len + added_len > target_chars:
-                emit(packed, carry_overlap)
-                carry_overlap = _prose_overlap_tail(packed, overlap_chars)
-                packed = [block]
-                packed_len = len(block.text) + (
-                    len(carry_overlap) + 2 if carry_overlap else 0
-                )
-            else:
-                if not packed:
-                    packed_len = prefix_len + len(block.text)
-                else:
-                    packed_len += 2 + len(block.text)
-                packed.append(block)
-
-        if packed:
-            emit(packed, carry_overlap)
-
-        section_blocks.clear()
+        header = f"{note_header} | Section: {path}" if path else note_header
+        # Keep at least two thirds of the embedding budget available for the body.
+        header = header[: max(0, hard_max_chars // 3 - 2)].rstrip()
+        prefix = header + "\n\n" if header and hard_max_chars >= 12 else ""
+        limit = hard_max_chars - len(prefix)
+        for body in _pack_section(
+            section, heading, min(target_chars, limit), limit, overlap_chars
+        ):
+            chunks.append(ChunkData(len(chunks), path, slug, body, prefix + body))
+        section.clear()
 
     for block in blocks:
-        if block.kind == "heading":
-            flush_section()
-            while heading_stack and heading_stack[-1][0] >= block.heading_level:
-                heading_stack.pop()
-            heading_stack.append(
-                (block.heading_level, block.heading_title, block.heading_slug)
-            )
-        else:
-            section_blocks.append(block)
-
+        if block.kind != "heading":
+            section.append(block)
+            continue
+        flush_section()
+        while stack and stack[-1].heading_level >= block.heading_level:
+            stack.pop()
+        slug = next(slugs, "")
+        stack.append(replace(block, heading_slug=slug if len(slug) <= 256 else ""))
     flush_section()
-
-    return [
-        ChunkData(
-            chunk_index=idx,
-            heading_path=h_path,
-            heading_slug=h_slug,
-            content=content,
-            contextual_text=build_contextual_text(
-                title=title,
-                tags=tags,
-                heading_path=h_path,
-                content=content,
-            ),
-            char_count=len(content),
-        )
-        for idx, (h_path, h_slug, content) in enumerate(raw_chunks)
-    ]
+    return chunks

@@ -55,6 +55,10 @@ class NoteChunkAdmin(admin.ModelAdmin):
     search_fields = ("note__title", "heading_path", "content")
     readonly_fields = ("id", "created_at")
 
+    @admin.display(description="Char count")
+    def char_count(self, chunk):
+        return len(chunk.content)
+
 
 @admin.register(ChatSession)
 class ChatSessionAdmin(admin.ModelAdmin):

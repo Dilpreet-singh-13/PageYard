@@ -1,6 +1,6 @@
-"""Unit tests for Phase 2 RAG chunking, embedding service, and indexing pipeline."""
+"""Unit tests for Phase 2 RAG chunking, embedding providers, and indexing pipeline."""
 
-import math
+import re
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -19,9 +19,9 @@ from notes.rag.embeddings import (
 from notes.rag.embeddings.base import BaseEmbeddingProvider
 from notes.rag.embeddings.gemini import GeminiEmbeddingProvider
 from notes.rag.embeddings.openrouter import OpenRouterEmbeddingProvider
-from notes.rag.embeddings.service import EmbeddingService, compute_centroid
 from notes.rag.indexing import compute_note_index_hash, index_note
 from notes.tasks import index_note_task
+from notes.render import render_markdown
 
 
 class MarkdownChunkerTests(SimpleTestCase):
@@ -99,6 +99,61 @@ class MarkdownChunkerTests(SimpleTestCase):
         self.assertEqual(len(dup_chunks), 1)
         self.assertEqual(dup_chunks[0].heading_path, "Architecture > Architecture")
 
+    def test_false_or_unclosed_delimiters_leave_following_sections_searchable(self):
+        for opener in ["```foo``` is great", "$$x$$ where x is positive", "~~~py", "$$"]:
+            with self.subTest(opener=opener):
+                raw = opener + "\n\n## Next\n\nUseful text ![picture](image.png)"
+                chunks = chunk_markdown_note(title="Test", raw_content=raw)
+                self.assertEqual(chunks[-1].heading_slug, "next")
+                self.assertNotIn("image.png", chunks[-1].content)
+
+    def test_code_and_shared_image_references(self):
+        raw = (
+            "Use `![sample](example)` and ``<img src='demo'>``.\n\n"
+            "    ![code](example)\n\n"
+            "![alt][shared] [details][shared] ![remove][only]\n\n"
+            "[shared]: https://example.org/shared\n[only]: https://example.org/only"
+        )
+        cleaned = strip_image_links(raw)
+        self.assertIn("`![sample](example)`", cleaned)
+        self.assertIn("<img src='demo'>", cleaned)
+        self.assertIn("    ![code](example)", cleaned)
+        self.assertIn("[shared]: https://example.org/shared", cleaned)
+        self.assertNotIn("![alt]", cleaned)
+        self.assertNotIn("example.org/only", cleaned)
+
+    def test_heading_only_note_uses_actual_rendered_ids(self):
+        raw = "Overview\n====\n\n## [Read **this**](https://example.org)\n\n# x\n# x\n# x_1"
+        chunks = chunk_markdown_note(title="Test", raw_content=raw)
+        ids = re.findall(r'<h[1-6] id="([^"]+)"', render_markdown(raw))
+        self.assertEqual(len(ids), 5)
+        self.assertEqual([c.heading_slug for c in chunks], ids)
+        self.assertEqual(chunks[1].heading_path, "Overview > [Read **this**](https://example.org)")
+
+    def test_table_splits_keep_headers_and_rows(self):
+        header = "| key | value |\n| --- | --- |\n"
+        rows = [f"| row{i} | value |" for i in range(30)]
+        chunks = chunk_markdown_note(
+            title="Table", raw_content=header + "\n".join(rows), hard_max_chars=120
+        )
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(c.content.startswith(header) for c in chunks))
+        self.assertEqual([row for c in chunks for row in c.content.splitlines()[2:]], rows)
+
+    def test_large_prose_has_overlap_and_bounded_context(self):
+        words = [f"word{i:03}" for i in range(100)]
+        chunks = chunk_markdown_note(
+            title="Long title " * 15, tags=["Long tag " * 10],
+            raw_content="# Section\n\n" + " ".join(words),
+            hard_max_chars=160, overlap_chars=24,
+        )
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(len(c.contextual_text) <= 160 for c in chunks))
+        parts = [c.content.split() for c in chunks]
+        self.assertEqual(list(dict.fromkeys(w for part in parts for w in part)), words)
+        for previous, current in zip(parts, parts[1:]):
+            self.assertIn(previous[-1], current)
+
     def test_oversized_block_splits_without_dropping_lines(self):
         long_code = "```python\n" + "\n".join(f"x_{i} = {i}" for i in range(60)) + "\n```"
         chunks = chunk_markdown_note(
@@ -108,6 +163,8 @@ class MarkdownChunkerTests(SimpleTestCase):
             hard_max_chars=200,
         )
         self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(c.content.startswith("```python\n") and c.content.endswith("\n```") for c in chunks))
+        self.assertEqual([line for c in chunks for line in c.content.splitlines()[1:-1]], long_code.splitlines()[1:-1])
         rejoined = "\n".join(c.content for c in chunks)
         self.assertIn("x_0 = 0", rejoined)
         self.assertIn("x_59 = 59", rejoined)
@@ -129,7 +186,7 @@ class FakeEmbeddingProvider(BaseEmbeddingProvider):
         return [[float(idx + 1), 0.0, 0.0, 0.0] for idx, _ in enumerate(texts)]
 
 
-class EmbeddingServiceTests(SimpleTestCase):
+class EmbeddingProviderTests(SimpleTestCase):
     def test_mrl_truncation_and_l2_normalization(self):
         provider = FakeEmbeddingProvider(
             vectors=[[3.0, 4.0, 99.0, 100.0]],
@@ -140,18 +197,6 @@ class EmbeddingServiceTests(SimpleTestCase):
         self.assertEqual(len(result[0]), 2)
         self.assertAlmostEqual(result[0][0], 0.6, places=6)
         self.assertAlmostEqual(result[0][1], 0.8, places=6)
-
-    def test_compute_centroid_is_length_weighted_and_normalized(self):
-        centroid = compute_centroid(
-            [[1.0, 0.0], [0.0, 1.0]],
-            weights=[300, 400],
-        )
-        self.assertIsNotNone(centroid)
-        assert centroid is not None
-        norm = math.sqrt(sum(v * v for v in centroid))
-        self.assertAlmostEqual(norm, 1.0, places=6)
-        self.assertAlmostEqual(centroid[0], 0.6, places=6)
-        self.assertAlmostEqual(centroid[1], 0.8, places=6)
 
     @override_settings(OPENROUTER_API_KEY="or-key")
     def test_openrouter_nemotron_prefixes_and_400_dimensions_fallback(self):
@@ -263,6 +308,7 @@ class EmbeddingServiceTests(SimpleTestCase):
         self.assertAlmostEqual(out[0][0], 0.6, places=6)
 
     @override_settings(
+        EMBEDDING_BATCH_SIZE=2,
         EMBEDDING_PROVIDER="openrouter",
         EMBEDDING_MODEL="nvidia/nemotron-3.5-embed-8b:free",
         EMBEDDING_DIMENSIONS=768,
@@ -275,71 +321,60 @@ class EmbeddingServiceTests(SimpleTestCase):
         self.assertIsInstance(provider, OpenRouterEmbeddingProvider)
 
         fake = FakeEmbeddingProvider(dimensions=4)
-        service = EmbeddingService(provider=fake, batch_size=2)
-        vecs = service.embed_documents(["a", "b", "c"])
+        vecs = fake.embed_documents(["a", "b", "c"])
         self.assertEqual(len(vecs), 3)
         self.assertEqual(len(fake.calls), 2)
         self.assertEqual(fake.calls[0], (["a", "b"], False))
         self.assertEqual(fake.calls[1], (["c"], False))
+        self.assertEqual(fake.embed_query("  question  "), [1.0, 0.0, 0.0, 0.0])
+        self.assertEqual(fake.calls[-1], (["question"], True))
 
 
 @override_settings(RAG_ENABLED=True)
 class IndexingPipelineTests(SimpleTestCase):
     def test_index_hash_ignores_image_url_changes_but_tracks_content_and_tags(self):
-        base = compute_note_index_hash(
-            title="Notes",
-            raw_content="Hello\n![img](https://r2.example.com/1.png)",
-            tag_names=["a", "b"],
-            provider_name="openrouter",
-            model_name="nvidia/nemotron-3.5-embed-8b:free",
-            dimensions=768,
+        provider = FakeEmbeddingProvider()
+        first = strip_image_links("Hello\n![img](https://r2.example.com/1.png)")
+        second = strip_image_links("Hello\n![other](https://r2.example.com/2.png)")
+        digest = compute_note_index_hash("Notes", first, ["a", "b"], provider)
+        self.assertEqual(
+            digest, compute_note_index_hash("Notes", second, ["b", "a"], provider)
         )
-        different_img = compute_note_index_hash(
-            title="Notes",
-            raw_content="Hello\n![other](https://r2.example.com/2.png)",
-            tag_names=["b", "a"],
-            provider_name="openrouter",
-            model_name="nvidia/nemotron-3.5-embed-8b:free",
-            dimensions=768,
+        self.assertNotEqual(
+            digest, compute_note_index_hash("Notes", first, ["a", "c"], provider)
         )
-        different_tag = compute_note_index_hash(
-            title="Notes",
-            raw_content="Hello",
-            tag_names=["a", "c"],
-            provider_name="openrouter",
-            model_name="nvidia/nemotron-3.5-embed-8b:free",
-            dimensions=768,
+        self.assertNotEqual(
+            digest, compute_note_index_hash("Notes", "Edited", ["a", "b"], provider)
         )
-        self.assertEqual(base, different_img)
-        self.assertNotEqual(base, different_tag)
 
     def test_index_note_skips_trashed_note(self):
         trashed = SimpleNamespace(status=Note.Status.TRASH)
-        with patch("notes.rag.indexing.NoteIndexState.objects.filter"), patch("notes.rag.indexing.Note.objects.prefetch_related") as mock_qs:
+        with (
+            patch("notes.rag.indexing.NoteIndexState.objects.filter"),
+            patch("notes.rag.indexing.Note.objects.prefetch_related") as mock_qs,
+        ):
             mock_qs.return_value.filter.return_value.first.return_value = trashed
-            outcome = index_note(uuid4(), embedding_service=EmbeddingService(FakeEmbeddingProvider()))
+            outcome = index_note(uuid4(), provider=FakeEmbeddingProvider())
         self.assertEqual(outcome, "skipped")
 
     def test_index_note_skips_when_hash_matches(self):
         note_id = uuid4()
-        service = EmbeddingService(FakeEmbeddingProvider(dimensions=4))
-        content_hash = compute_note_index_hash(
-            title="Title",
-            raw_content="Body",
-            tag_names=["tag1"],
-            provider_name=service.provider_name,
-            model_name=service.model_name,
-            dimensions=service.dimensions,
-        )
+        provider = FakeEmbeddingProvider()
+        content_hash = compute_note_index_hash("Title", "Body", ["tag1"], provider)
         note = SimpleNamespace(
             pk=note_id,
             title="Title",
             raw_content="Body",
             status=Note.Status.ACTIVE,
-            created_by_id=1, tags=SimpleNamespace(all=lambda: [SimpleNamespace(name="tag1",created_by_id=1)]),
+            created_by_id=1,
+            tags=SimpleNamespace(
+                all=lambda: [SimpleNamespace(name="tag1", created_by_id=1)]
+            ),
         )
         state = SimpleNamespace(
-            pk=uuid4(),revision=uuid4(),status=NoteIndexState.IndexStatus.INDEXED,
+            pk=uuid4(),
+            revision=uuid4(),
+            status=NoteIndexState.IndexStatus.INDEXED,
             content_hash=content_hash,
         )
         with (
@@ -348,26 +383,31 @@ class IndexingPipelineTests(SimpleTestCase):
         ):
             mock_note_qs.return_value.filter.return_value.first.return_value = note
             mock_state_qs.return_value.first.return_value = state
-            outcome = index_note(note_id, embedding_service=service)
+            outcome = index_note(
+                note_id, provider=provider, revision=str(state.revision)
+            )
+            self.assertFalse(provider.calls)
         self.assertEqual(outcome, "up_to_date")
 
     def test_celery_task_skips_superseded_debounce_token(self):
-        with (
-            patch("notes.tasks.is_debounce_token_current", return_value=False),
-            patch("notes.tasks.index_note") as mock_index,
-        ):
-            outcome = index_note_task.run(str(uuid4()), "stale-token")
+        note_id = uuid4()
+        with patch("notes.rag.indexing.NoteIndexState.objects.filter") as states:
+            states.return_value.first.return_value = SimpleNamespace(revision=uuid4())
+            outcome = index_note_task.run(str(note_id), str(uuid4()))
         self.assertEqual(outcome, "superseded")
-        mock_index.assert_not_called()
+        states.assert_called_once_with(note_id=str(note_id))
 
     def test_celery_task_retries_on_retryable_provider_error(self):
         with (
-            patch("notes.tasks.is_debounce_token_current", return_value=True),
             patch(
                 "notes.tasks.index_note",
-                side_effect=EmbeddingProviderError("rate limited", status_code=429, retryable=True),
+                side_effect=EmbeddingProviderError(
+                    "rate limited", status_code=429, retryable=True
+                ),
             ),
-            patch.object(index_note_task, "retry", side_effect=Retry("retrying")) as mock_retry,
+            patch.object(
+                index_note_task, "retry", side_effect=Retry("retrying")
+            ) as mock_retry,
         ):
             with self.assertRaises(Retry):
                 index_note_task.run(str(uuid4()), "token")
@@ -375,7 +415,6 @@ class IndexingPipelineTests(SimpleTestCase):
 
     def test_celery_task_handles_configuration_error_without_crashing(self):
         with (
-            patch("notes.tasks.is_debounce_token_current", return_value=True),
             patch(
                 "notes.tasks.index_note",
                 side_effect=EmbeddingConfigurationError("missing key"),

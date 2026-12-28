@@ -2,6 +2,9 @@
 
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+
+from django.conf import settings
 
 
 class EmbeddingConfigurationError(Exception):
@@ -67,6 +70,28 @@ class BaseEmbeddingProvider(ABC):
         self.timeout = timeout
         self.api_key = api_key
         self.base_url = base_url
+
+    def embed_documents(
+        self, texts: list[str], *, can_continue: Callable[[], bool] | None = None
+    ) -> list[list[float]]:
+        """Embed document chunks in configured batches."""
+        if not texts:
+            return []
+        batch_size = settings.EMBEDDING_BATCH_SIZE
+        results: list[list[float]] = []
+        for start in range(0, len(texts), batch_size):
+            if can_continue and not can_continue():
+                return []
+            batch = texts[start : start + batch_size]
+            results.extend(self.embed_texts(batch, is_query=False))
+        return results
+
+    def embed_query(self, query: str) -> list[float]:
+        """Embed a single user search query."""
+        cleaned = (query or "").strip()
+        if not cleaned:
+            raise ValueError("Cannot embed an empty query.")
+        return self.embed_texts([cleaned], is_query=True)[0]
 
     @abstractmethod
     def _embed_batch(self, texts: list[str], *, is_query: bool) -> list[list[float]]:

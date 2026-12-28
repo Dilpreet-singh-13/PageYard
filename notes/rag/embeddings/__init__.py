@@ -1,29 +1,30 @@
 """Embedding provider factory."""
 
 from django.conf import settings
-from django.utils.module_loading import import_string
 
 from .base import (
     BaseEmbeddingProvider,
     EmbeddingConfigurationError,
     EmbeddingProviderError,
 )
+from .gemini import GeminiEmbeddingProvider
+from .openrouter import OpenAICompatibleEmbeddingProvider, OpenRouterEmbeddingProvider
 
 _EMBEDDING_PROVIDERS = {
-    "openrouter": "notes.rag.embeddings.openrouter.OpenRouterEmbeddingProvider",
-    "gemini": "notes.rag.embeddings.gemini.GeminiEmbeddingProvider",
-    "openai_compatible": "notes.rag.embeddings.openrouter.OpenAICompatibleEmbeddingProvider",
+    "openrouter": OpenRouterEmbeddingProvider,
+    "gemini": GeminiEmbeddingProvider,
+    "openai_compatible": OpenAICompatibleEmbeddingProvider,
 }
 
 
 def get_embedding_provider() -> BaseEmbeddingProvider:
     """Instantiate the configured embedding provider from Django settings."""
-    path = _EMBEDDING_PROVIDERS.get(settings.EMBEDDING_PROVIDER)
-    if path is None:
+    provider = _EMBEDDING_PROVIDERS.get(settings.EMBEDDING_PROVIDER)
+    if provider is None:
         raise EmbeddingConfigurationError(
             f"Unknown EMBEDDING_PROVIDER '{settings.EMBEDDING_PROVIDER}'."
         )
-    return import_string(path)(
+    return provider(
         model=settings.EMBEDDING_MODEL,
         dimensions=settings.EMBEDDING_DIMENSIONS,
         timeout=settings.EMBEDDING_TIMEOUT_SECONDS,

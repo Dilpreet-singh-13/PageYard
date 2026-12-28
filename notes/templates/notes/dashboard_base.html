@@ -10,7 +10,10 @@
 <div x-data="{ showSidebar: false }"
      @keydown.escape.window="if (showSidebar) { showSidebar = false; $refs.openMenu.focus() }"
      @open-sidebar-for-search.window="showSidebar = !matchMedia('(min-width: 48rem)').matches; $nextTick(() => document.getElementById('sidebar-quick-search')?.focus())"
-     class="relative flex w-full flex-col md:flex-row h-svh overflow-hidden bg-base-200/50">
+     {% if rag_enabled %}
+     @keydown.window="if (($event.ctrlKey || $event.metaKey) && $event.key.toLowerCase() === 'j') { $event.preventDefault(); showSidebar = false; $dispatch('open-chat') }"
+     {% endif %}
+     class="relative flex w-full flex-col md:flex-row h-dvh overflow-hidden bg-base-200/50">
     <a class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:p-2 focus:bg-primary focus:text-primary-content focus:rounded-lg" href="#main-content">Skip to main content</a>
 
     {# ── Mobile Top Header ────────────────────────────────────── #}
@@ -32,8 +35,8 @@
         </div>
 
         <div class="flex items-center gap-1.5">
-            {% if rag_enabled %}
-            <button class="btn btn-ghost btn-xs text-primary" @click="$dispatch('open-chat')">Ask</button>
+            {% if rag_enabled and current_url != 'chat' and current_url != 'chat_thread' %}
+            <button class="btn btn-ghost btn-xs" aria-label="Ask your notes" aria-haspopup="dialog" @click="$dispatch('open-chat')">Ask</button>
             {% endif %}
             <button type="submit" form="new-page" class="btn btn-primary btn-xs rounded-lg text-primary-content font-medium gap-1 shadow-xs border-0">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-3.5">
@@ -129,15 +132,16 @@
                 </a>
 
                 {% if rag_enabled %}
-                <div class="flex items-center">
-                    <button @click="showSidebar = false; $dispatch('open-chat')" class="flex grow gap-2.5 items-center px-3 py-2 rounded-lg text-sm text-primary font-semibold hover:bg-base-200">
-                        <svg class="size-4.5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24" aria-hidden="true">
-                            <path stroke-linejoin="round" d="M4 4h16v13H9l-5 4V4zM8 9h8m-8 4h5"/>
-                        </svg>
-                        Ask your notes
-                    </button>
-                    <a class="btn btn-ghost btn-xs" href="{% url 'notes:chat' %}" aria-label="Open full chat">↗</a>
-                </div>
+                <a href="{% url 'notes:chat' %}"
+                   @click="if (!$event.ctrlKey && !$event.metaKey && !$event.shiftKey && !$event.altKey) { $event.preventDefault(); showSidebar = false; $dispatch('open-chat') }"
+                   {% if current_url == 'chat' or current_url == 'chat_thread' %}aria-current="page"{% else %}aria-haspopup="dialog"{% endif %}
+                   class="group flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors
+                          text-base-content/70 hover:bg-base-200/70 hover:text-base-content aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary aria-[current=page]:font-semibold">
+                    <svg class="size-4.5 shrink-0 opacity-70 group-hover:opacity-100 group-aria-[current=page]:opacity-100" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linejoin="round" d="M4 4h16v13H9l-5 4V4zM8 9h8m-8 4h5"/>
+                    </svg>
+                    Ask your notes
+                </a>
                 {% endif %}
                 <a href="{% url 'notes:all_notes_view' %}"
                     class="group flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors
@@ -263,25 +267,27 @@
     </aside>
 
     {# ── Main Content Area ────────────────────────────────────── #}
+    {% block workspace %}
     <main id="main-content" tabindex="-1" class="h-full min-w-0 flex-1 overflow-y-auto bg-base-200/50 p-4 sm:p-6 lg:p-8 pb-24 sm:pb-24 md:pb-8 text-base-content transition-colors">
         <div class="mx-auto max-w-7xl min-h-full">
             {% block main %}
             {% endblock main %}
         </div>
     </main>
+    {% endblock workspace %}
 
     {# ── Mobile Bottom Dock ───────────────────────────────────── #}
     {% include 'notes/partials/_mobile_dock.html' %}
+    {% block chat_drawer %}
     {% if rag_enabled %}
-    <dialog class="modal modal-end" aria-label="Ask your notes"
-            @open-chat.window="$el.showModal(); $dispatch('chat-open')"
-            @keydown.window="if (($event.ctrlKey || $event.metaKey) && $event.key.toLowerCase() === 'j') { $event.preventDefault(); $dispatch('open-chat') }">
-        <div class="modal-box w-full max-w-xl h-svh max-h-svh p-0 rounded-none">
+    <dialog class="modal modal-end" aria-label="Ask your notes">
+        <div class="modal-box w-full max-w-xl h-dvh max-h-dvh p-0 rounded-none overflow-hidden">
             {% include 'notes/partials/brain_chat.html' with compact=True %}
         </div>
         <form method="dialog" class="modal-backdrop"><button>Close chat</button></form>
     </dialog>
     {% endif %}
+    {% endblock chat_drawer %}
 
     {# ── Keyboard Shortcuts Modal ─────────────────────────────── #}
     {% include 'notes/partials/_keyboard_shortcuts.html' %}

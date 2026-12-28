@@ -32,7 +32,8 @@ working with a note.
   - Gemini and OpenRouter are selectable providers. Configure the matching API key and provider in the environment; the OpenRouter default is `baidu/ernie-5.5-flash-preview:free`.
   - Single-note AI calls are synchronous, non-streaming requests. Note content and prompts are sent to the configured AI provider. Requests are limited to 10 per minute per user, with bounded note, selection, and conversation context.
 - **Ask your notes (optional)**:
-  - Open `/chat/` or use the dashboard drawer with Ctrl/Cmd + J. Search saved active pages, select pages or tags, or restrict a conversation to starred pages. Changing filters starts a new chat.
+  - Choose **Ask your notes** or press Ctrl/Cmd + J anywhere in the workspace to open the drawer. Expand it into the workspace with your draft, or open `/chat/` directly. On the chat page the shortcut focuses the question field.
+  - Filter by saved pages, matching tags or starred pages. Applying different filters to an existing conversation starts a new chat. Open **History** to revisit saved chats.
   - The assistant combines full-text and semantic results and links answers to their sources. Small explicit selections use the full cleaned text. Questions and answers persist until the thread or account is deleted.
   - Indexing and multi-note answers run in Celery. The browser polls for completion, so you can reopen a conversation during generation.
 - **Image Support & Direct Object Storage**:
@@ -141,9 +142,13 @@ missing and stale pages when global chat is available.
 
 Before enabling chat, install the PostgreSQL server
 extension files for pgvector and follow the migration step below. Migration 0004
-enables `vector` and 0005 creates the chat and index tables. If the migration
-role cannot create extensions, have the database administrator enable `vector`
-first. Configure RabbitMQ and start a Celery worker as described below.
+enables `vector` and 0005 creates the chat and index tables. Migration 0006
+removes the unused HNSW index, note centroids, stored embedding input text,
+and stored character counts. It preserves chunk embeddings and full-text
+indexes. Stop old indexing workers before migrating and restart them with the
+updated code. If the migration role cannot create extensions, have the database
+administrator enable `vector` first. Configure RabbitMQ and start a Celery
+worker as described below.
 
 Use the same settings in the web and worker processes. Set a generation
 provider as above and supply `GEMINI_API_KEY` or a dedicated `EMBEDDING_API_KEY`.
